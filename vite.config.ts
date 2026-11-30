@@ -31,7 +31,14 @@ export default defineConfig({
       workbox: {
         // App shell only. Patient data always comes from Supabase over the network and is never cached by the service worker.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        globIgnores: ['**/sora-{latin-ext}-*', '**/fraunces-{cyrillic,cyrillic-ext,vietnamese,latin-ext}-*'],
+        globIgnores: [
+          '**/sora-{latin-ext}-*',
+          '**/fraunces-{cyrillic,cyrillic-ext,vietnamese,latin-ext}-*',
+          // jsPDF's optional HTML-rendering helpers: never used by the app
+          '**/html2canvas-*',
+          '**/purify.es-*',
+          '**/index.es-*',
+        ],
         navigateFallback: 'index.html',
         cleanupOutdatedCaches: true,
       },

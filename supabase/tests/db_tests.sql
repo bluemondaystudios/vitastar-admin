@@ -164,7 +164,7 @@ do $$ declare n int; begin
 end $$;
 select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
 select pg_temp.expect_error($q$ update practice_settings set vat_registered = true $q$, 'vat_needs_number');
-update practice_settings set vat_registered = true, vat_no = '4000000000';
+update practice_settings set vat_registered = true, vat_no = '4000000000', practice_no = '0123456';
 
 -- Medical aid invoice with VAT
 select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
@@ -263,6 +263,46 @@ select pg_temp.ok((select file_prefix_locked and invoice_prefix_locked from pref
 select pg_temp.expect_error($q$ update practice_settings set file_prefix = 'VIT-' $q$, 'file number prefix is locked');
 select pg_temp.expect_error($q$ update practice_settings set invoice_prefix = 'VS-INV-' $q$, 'invoice prefix is locked');
 update practice_settings set practice_no = '0123456';
+
+-- ===== Phase 3: billing support =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok(visit_billing_codes('e0000000-0000-0000-0000-000000000001') = '{I10}', 'reception gets the visit''s ICD-10 codes (not the notes)');
+select pg_temp.expect_error($q$ insert into billing_items (description, tariff_code, unit_price_cents) values ('GP consultation', '0190', 52000) $q$, 'row-level security');
+select pg_temp.expect_error($q$ select import_icd10_codes('[{"code":"I10","description":"x"}]'::jsonb, true) $q$, 'only an admin');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+insert into billing_items (description, tariff_code, unit_price_cents) values ('GP consultation', '0190', 52000);
+select pg_temp.ok(import_icd10_codes($j$[
+  {"code":"I10","description":"Essential (primary) hypertension"},
+  {"code":"J06.9","description":"Acute upper respiratory infection, unspecified"},
+  {"code":"J06","description":"Acute upper respiratory infections of multiple and unspecified sites","valid_clinical":false},
+  {"code":"Z37.0","description":"Single live birth","valid_primary":false},
+  {"code":" ","description":"blank rows are skipped"}
+]$j$::jsonb, true, 'test MIT') = 4, 'admin imports the ICD-10 list (blank rows skipped)');
+select pg_temp.ok((select icd10_source = 'test MIT' and icd10_imported_at is not null from practice_settings), 'import date and source recorded');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) from billing_items) = 1, 'staff read the price list');
+insert into invoices (id, patient_id, bill_to, membership_id) values
+  ('10000000-0000-0000-0000-000000000004', 'a0000000-0000-0000-0000-000000000001', 'medical_aid', 'b0000000-0000-0000-0000-000000000001');
+insert into invoice_lines (id, invoice_id, description, tariff_code, icd10_codes, unit_price_cents) values
+  ('20000000-0000-0000-0000-000000000004', '10000000-0000-0000-0000-000000000004', 'GP consultation', '0190', '{J06}', 52000);
+select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000004') $q$, 'more specific');
+update invoice_lines set icd10_codes = '{Z37.0}' where id = '20000000-0000-0000-0000-000000000004';
+select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000004') $q$, 'first code');
+update invoice_lines set icd10_codes = '{X99.9}' where id = '20000000-0000-0000-0000-000000000004';
+select pg_temp.ok(cardinality(invoice_code_problems('10000000-0000-0000-0000-000000000004')) = 1, 'the app can list code problems before issuing');
+select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000004') $q$, 'isn''t in the ICD-10 list');
+update invoice_lines set icd10_codes = '{J06.9,Z37.0}' where id = '20000000-0000-0000-0000-000000000004';
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+update practice_settings set practice_no = null;
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000004') $q$, 'practice number');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+update practice_settings set practice_no = '0123456';
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select number = 'INV-0003' from issue_invoice('10000000-0000-0000-0000-000000000004')),
+                  'valid codes (a non-primary code may come second): issued as INV-0003, no gaps from the refusals');
 
 -- ===== Deactivated staff lose access =====
 reset role;

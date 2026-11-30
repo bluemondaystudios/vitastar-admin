@@ -10,6 +10,7 @@ import { useStaff } from '../auth/StaffContext';
 import { PageHeader } from '../../ui/PageHeader';
 import { Field } from '../../ui/Field';
 import { ActionBar } from '../../ui/ActionBar';
+import { Icd10Import } from './Icd10Import';
 
 const text = (max = 200) => z.string().trim().max(max).transform((v) => (v === '' ? null : v));
 const required = (msg: string, max = 200) => z.string().trim().min(1, msg).max(max);
@@ -156,6 +157,8 @@ export function SettingsPage() {
           <input id="s-idle" className="input" inputMode="numeric" {...register('idle_sign_out_minutes')} />
         </Field>
       </fieldset>
+
+      {canEdit ? <Icd10Import /> : null}
 
       {save.isError ? <p className="alert alert-error" role="alert">Couldn't save. {friendlyError(save.error)}</p> : null}
       {save.isSuccess && !formState.isDirty ? <p className="alert alert-info" role="status">Settings saved.</p> : null}

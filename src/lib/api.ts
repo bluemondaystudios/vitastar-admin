@@ -3,7 +3,9 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { AccessLogEntry, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, Membership, Patient, PatientDocument, PracticeSettings, Scheme, StaffMember } from './types';
+import type { AccessLogEntry, BillingItem, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
+import type { Icd10Code } from './icd10';
+import { batches, type MitRow } from './mit';
 import type { StaffRole } from './roles';
 
 const PATIENT_COLUMNS =
@@ -429,4 +431,267 @@ export function useAccessLog(patientId?: string, limit = 200) {
       return data as unknown as AccessLogEntry[];
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Billing: invoices, lines, payments, claims
+// ---------------------------------------------------------------------------
+
+const BALANCE_ORDER = { column: 'issue_date', ascending: false, nullsFirst: true } as const;
+
+export function useInvoiceBalances() {
+  return useQuery({
+    queryKey: ['invoices', 'balances'],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('invoice_balances').select('*')
+        .order(BALANCE_ORDER.column, { ascending: false, nullsFirst: true }).order('number', { ascending: false, nullsFirst: true });
+      if (error) throw error;
+      return data as InvoiceBalance[];
+    },
+  });
+}
+
+export function usePatientInvoices(patientId: string | undefined) {
+  return useQuery({
+    queryKey: ['invoices', 'patient', patientId],
+    enabled: !!patientId,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('invoice_balances').select('*').eq('patient_id', patientId!)
+        .order('issue_date', { ascending: false, nullsFirst: true });
+      if (error) throw error;
+      return data as InvoiceBalance[];
+    },
+  });
+}
+
+export function useInvoice(id: string | undefined) {
+  return useQuery({
+    queryKey: ['invoices', 'one', id],
+    enabled: !!id,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('invoices').select('*,invoice_lines(*),payments(*),claims(*)').eq('id', id!).single();
+      if (error) throw error;
+      const inv = data as InvoiceWithDetails;
+      inv.invoice_lines.sort((a, b) => a.position - b.position);
+      inv.payments.sort((a, b) => a.paid_on.localeCompare(b.paid_on) || a.created_at.localeCompare(b.created_at));
+      inv.claims.sort((a, b) => a.submitted_on.localeCompare(b.submitted_on));
+      return inv;
+    },
+  });
+}
+
+export interface DraftInput {
+  id?: string;
+  patient_id: string;
+  encounter_id: string | null;
+  bill_to: 'patient' | 'medical_aid';
+  membership_id: string | null;
+  notes: string | null;
+  lines: Omit<InvoiceLine, 'id' | 'invoice_id' | 'amount_cents'>[];
+}
+
+/** Saves a draft: the invoice row, then its lines replaced as a whole. The database works out the totals. */
+export function useSaveDraft() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, lines, ...head }: DraftInput) => {
+      const sb = requireSupabase();
+      const q = id ? sb.from('invoices').update(head).eq('id', id) : sb.from('invoices').insert(head);
+      const { data, error } = await q.select('id').single();
+      if (error) throw error;
+      const invoiceId = (data as { id: string }).id;
+      if (id) {
+        const del = await sb.from('invoice_lines').delete().eq('invoice_id', invoiceId);
+        if (del.error) throw del.error;
+      }
+      if (lines.length > 0) {
+        const ins = await sb.from('invoice_lines').insert(lines.map((l, i) => ({ ...l, invoice_id: invoiceId, position: i + 1 })));
+        if (ins.error) throw ins.error;
+      }
+      return invoiceId;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+export function useDeleteDraft() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await requireSupabase().from('invoices').delete().eq('id', id).select('id');
+      if (error) throw error;
+      if (!data || data.length === 0) throw new Error('Only drafts can be deleted.');
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+export async function invoiceCodeProblems(id: string): Promise<string[]> {
+  const { data, error } = await requireSupabase().rpc('invoice_code_problems', { p_invoice_id: id });
+  if (error) throw error;
+  return (data as string[] | null) ?? [];
+}
+
+export function useIssueInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, issueDate }: { id: string; issueDate?: string }) => {
+      const { data, error } = await requireSupabase().rpc('issue_invoice', issueDate ? { p_invoice_id: id, p_issue_date: issueDate } : { p_invoice_id: id });
+      if (error) throw error;
+      return data as { id: string; number: string };
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+export function useVoidInvoice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, reason }: { id: string; reason: string }) => {
+      const { error } = await requireSupabase().rpc('void_invoice', { p_invoice_id: id, p_reason: reason });
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+export function useRecordPayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (p: Omit<Payment, 'id' | 'created_at'>) => {
+      const { error } = await requireSupabase().from('payments').insert(p);
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+export function useDeletePayment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await requireSupabase().from('payments').delete().eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+export function useSaveClaim() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...values }: Partial<Omit<Claim, 'created_at'>> & { invoice_id: string }) => {
+      const sb = requireSupabase();
+      const q = id ? sb.from('claims').update(values).eq('id', id) : sb.from('claims').insert(values);
+      const { error } = await q;
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+export function useDeleteClaim() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await requireSupabase().from('claims').delete().eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['invoices'] }),
+  });
+}
+
+/** Claims still waiting on a scheme, with what's been paid, for the Billing screen. */
+export function useOpenClaims() {
+  return useQuery({
+    queryKey: ['invoices', 'open-claims'],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('claims').select('id,invoice_id,claimed_cents,status,submitted_on').eq('status', 'submitted');
+      if (error) throw error;
+      return data as Pick<Claim, 'id' | 'invoice_id' | 'claimed_cents' | 'status' | 'submitted_on'>[];
+    },
+  });
+}
+
+export function useReceivedSince(fromIso: string) {
+  return useQuery({
+    queryKey: ['invoices', 'received', fromIso],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('payments').select('amount_cents').gte('paid_on', fromIso);
+      if (error) throw error;
+      return (data as { amount_cents: number }[]).reduce((s, p) => s + Number(p.amount_cents), 0);
+    },
+  });
+}
+
+/** ICD-10 codes from a visit's signed notes (codes only). */
+export async function visitBillingCodes(encounterId: string): Promise<string[]> {
+  const { data, error } = await requireSupabase().rpc('visit_billing_codes', { p_encounter_id: encounterId });
+  if (error) throw error;
+  return (data as string[] | null) ?? [];
+}
+
+// ---------------------------------------------------------------------------
+// Price list and ICD-10 list
+// ---------------------------------------------------------------------------
+
+export function useBillingItems() {
+  return useQuery({
+    queryKey: ['billing-items'],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('billing_items').select('*').order('position').order('description');
+      if (error) throw error;
+      return data as BillingItem[];
+    },
+  });
+}
+
+export function useSaveBillingItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...values }: Partial<BillingItem>) => {
+      const sb = requireSupabase();
+      const q = id ? sb.from('billing_items').update(values).eq('id', id) : sb.from('billing_items').insert(values);
+      const { data, error } = await q.select('id');
+      if (error) throw error;
+      if (!data || data.length === 0) throw new Error('Only an admin can change the price list.');
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['billing-items'] }),
+  });
+}
+
+/** Search the imported ICD-10 MIT by code or words. */
+export async function searchIcd10(text: string, limit = 10): Promise<Icd10Code[]> {
+  const t = text.trim().replace(/[%*,()"\\]/g, '');
+  if (!t) return [];
+  const sb = requireSupabase();
+  const codeLike = t.toUpperCase().replace(/\s/g, '');
+  const words = t.split(/\s+/).filter(Boolean);
+  let q = sb.from('icd10_codes').select('code,description').eq('valid_clinical', true);
+  if (/^[A-Za-z]\d/.test(codeLike)) q = q.ilike('code', `${codeLike.length > 3 && !codeLike.includes('.') ? codeLike.slice(0, 3) + '.' + codeLike.slice(3) : codeLike}%`);
+  else for (const w of words) q = q.ilike('description', `%${w}%`);
+  const { data, error } = await q.order('code').limit(limit);
+  if (error) throw error;
+  return (data as { code: string; description: string }[]).map((r) => ({ code: r.code, label: r.description }));
+}
+
+export async function lookupIcd10(codes: string[]): Promise<Icd10Code[]> {
+  if (codes.length === 0) return [];
+  const { data, error } = await requireSupabase().from('icd10_codes').select('code,description').in('code', codes);
+  if (error) throw error;
+  return (data as { code: string; description: string }[]).map((r) => ({ code: r.code, label: r.description }));
+}
+
+/** Uploads the parsed MIT in batches; the first batch replaces the old list. */
+export async function importIcd10(rows: MitRow[], source: string, onProgress?: (done: number, total: number) => void): Promise<number> {
+  const sb = requireSupabase();
+  const parts = batches(rows, 2000);
+  let done = 0;
+  for (let i = 0; i < parts.length; i++) {
+    const { error } = await sb.rpc('import_icd10_codes', { p_rows: parts[i], p_replace: i === 0, p_source: i === parts.length - 1 ? source : null });
+    if (error) throw error;
+    done += parts[i]!.length;
+    onProgress?.(done, rows.length);
+  }
+  return done;
 }

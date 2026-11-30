@@ -76,9 +76,12 @@ export function VisitsSection({ patientId }: { patientId: string }) {
                   <span className="muted small">{[KIND_LABELS[v.kind], v.reason, name(v.clinician_id)].filter(Boolean).join(' · ')}</span>
                 </span>
               </button>
-              {canSeeClinical(me) ? (
-                <Link className="btn btn-secondary btn-sm" to={`/patients/${patientId}/notes/new?visit=${v.id}`}>Note</Link>
-              ) : null}
+              <span className="row-buttons">
+                {canSeeClinical(me) ? (
+                  <Link className="btn btn-secondary btn-sm" to={`/patients/${patientId}/notes/new?visit=${v.id}`}>Note</Link>
+                ) : null}
+                <Link className="btn btn-secondary btn-sm" to={`/billing/new?patient=${patientId}&visit=${v.id}`}>Bill</Link>
+              </span>
             </li>
           ))}
         </ul>

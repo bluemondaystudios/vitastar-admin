@@ -33,6 +33,12 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     encounters: [],
     clinical_notes: [],
     patient_clinical: [],
+    invoices: [],
+    invoice_lines: [],
+    payments: [],
+    claims: [],
+    billing_items: [],
+    icd10_codes: [],
     staff: Object.values(people).map((p) => ({ user_id: p.id, display_name: p.display_name, role: p.role, is_admin: p.is_admin, hpcsa_no: null, active: true, email: p.email })),
   };
   const logins = { 'sister@example.com': uuid() }; // a login that exists but isn't staff yet
@@ -47,6 +53,13 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       address: null, language: null, next_of_kin_name: null, next_of_kin_phone: null, next_of_kin_relationship: null, admin_notes: null, archived: false, created_at: now(), updated_at: now() }),
     medical_aid_memberships: () => ({ id: uuid(), plan: null, dependant_code: null, is_main_member: true, main_member_name: null, main_member_id_number: null, main_member_phone: null, valid_from: null, valid_to: null, created_at: now(), updated_at: now() }),
     schemes: () => ({ id: uuid(), active: true }),
+    invoices: () => ({ id: uuid(), seq: null, number: null, status: 'draft', encounter_id: null, bill_to: 'patient', membership_id: null, patient_snapshot: null,
+      membership_snapshot: null, seller_snapshot: null, issue_date: null, due_date: null, notes: null, vat_rate_bp: 0, subtotal_cents: 0, vat_cents: 0, total_cents: 0,
+      void_reason: null, voided_at: null, created_at: now(), updated_at: now() }),
+    invoice_lines: () => ({ id: uuid(), position: 0, service_date: null, tariff_code: null, icd10_codes: [], nappi_code: null, quantity: 1 }),
+    payments: () => ({ id: uuid(), payer: 'patient', claim_id: null, paid_on: today, method: 'eft', reference: null, notes: null, created_at: now() }),
+    claims: () => ({ id: uuid(), submitted_on: today, status: 'submitted', scheme_reference: null, rejection_reason: null, notes: null, created_at: now(), updated_at: now() }),
+    billing_items: () => ({ id: uuid(), tariff_code: null, nappi_code: null, active: true, position: 0, created_at: now(), updated_at: now() }),
     encounters: () => ({ id: uuid(), seen_at: now(), kind: 'in_person', reason: null, clinician_id: null, created_at: now(), updated_at: now() }),
   };
 
@@ -56,6 +69,17 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       fileCounter += 1;
       row.file_no = db.practice_settings[0].file_prefix + String(fileCounter).padStart(5, '0');
     }
+    if (table === 'invoices') {
+      if (row.bill_to === 'medical_aid' && !row.membership_id) throw new DbError('new row for relation "invoices" violates check constraint "medical_aid_needs_membership"', 400, '23514');
+      row.vat_rate_bp = settings().vat_registered ? settings().vat_rate_bp : 0;
+    }
+    if (table === 'invoice_lines') {
+      if (invOf(row.invoice_id)?.status !== 'draft') throw new DbError('Lines of an issued or void invoice cannot be changed');
+      row.amount_cents = Math.round(Number(row.quantity) * row.unit_price_cents);
+    }
+    if (table === 'payments' && invOf(row.invoice_id)?.status !== 'issued') throw new DbError('Payments can only be recorded against issued invoices');
+    if (table === 'claims' && invOf(row.invoice_id)?.status !== 'issued') throw new DbError('Claims can only be made for issued invoices');
+    if (table === 'billing_items' && !me.is_admin) throw new DbError('new row violates row-level security policy for table "billing_items"', 403, '42501');
     if (table === 'schemes' && db.schemes.some((s) => s.name === row.name)) throw new DbError('duplicate key value violates unique constraint "schemes_name_key"', 409, '23505');
   }
   function afterWrite(table, row) {
@@ -75,6 +99,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
           case 'eq': return String(x) === val;
           case 'is': return val === 'null' ? x == null : String(x) === val;
           case 'gte': return String(x) >= val;
+          case 'in': return val.replace(/^\(|\)$/g, '').split(',').map((v) => v.replace(/^"|"$/g, '')).includes(String(x));
           case 'lt': return String(x) < val;
           case 'ilike': {
             const re = new RegExp('^' + val.split('%').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i');
@@ -104,9 +129,11 @@ function createFakeSupabase({ today, as = 'doctor' }) {
   const pick = (row, select) => {
     if (!select) return { ...row };
     const embed = /patients\(([^)]*)\)/.exec(select);
-    const cols = select.replace(/,?patients\([^)]*\)/, '').split(',').filter(Boolean);
+    const children = [...select.matchAll(/(invoice_lines|payments|claims)\(\*\)/g)].map((m) => m[1]);
+    const cols = select.replace(/,?\w+\([^)]*\)/g, '').split(',').filter(Boolean);
     const out = cols.includes('*') ? { ...row } : {};
     if (!cols.includes('*')) for (const c of cols) out[c] = row[c];
+    for (const c of children) out[c] = db[c].filter((x) => x.invoice_id === row.id).map((x) => ({ ...x }));
     if (embed) {
       const p = db.patients.find((x) => x.id === row.patient_id);
       out.patients = p ? Object.fromEntries(embed[1].split(',').map((c) => [c, p[c]])) : null;
@@ -119,7 +146,97 @@ function createFakeSupabase({ today, as = 'doctor' }) {
   let logId = 0;
   const log = (patient_id, action, detail = null) => db.access_log.push({ id: ++logId, at: now(), actor: me.id, patient_id, action, detail });
 
+  // ---- billing rules (mirroring the migrations) ----
+  let invoiceCounter = 0;
+  const settings = () => db.practice_settings[0];
+  const invOf = (id) => db.invoices.find((i) => i.id === id);
+  const roundHalfUp = (n) => Math.floor(n + 0.5);
+  const recalc = (invoiceId) => {
+    const inv = invOf(invoiceId);
+    if (!inv || inv.status !== 'draft') return;
+    const sub = db.invoice_lines.filter((l) => l.invoice_id === invoiceId).reduce((t, l) => t + l.amount_cents, 0);
+    const vat = roundHalfUp((sub * inv.vat_rate_bp) / 10000);
+    Object.assign(inv, { subtotal_cents: sub, vat_cents: vat, total_cents: sub + vat });
+  };
+  const codeProblems = (inv) => {
+    if (inv.bill_to !== 'medical_aid') return [];
+    const out = [];
+    const mit = db.icd10_codes.length > 0;
+    for (const l of db.invoice_lines.filter((x) => x.invoice_id === inv.id).sort((a, b) => a.position - b.position)) {
+      if (l.icd10_codes.length === 0) { out.push(`“${l.description}” has no ICD-10 code`); continue; }
+      if (!mit) continue;
+      l.icd10_codes.forEach((c, i) => {
+        const row = db.icd10_codes.find((x) => x.code === c);
+        if (!row) out.push(`${c} on “${l.description}” isn't in the ICD-10 list`);
+        else if (!row.valid_clinical) out.push(`${c} on “${l.description}” isn't valid for claims: use a more specific code`);
+        else if (i === 0 && !row.valid_primary) out.push(`${c} on “${l.description}” can't be the first code: put the main diagnosis first`);
+      });
+    }
+    return out;
+  };
+  const views = {
+    invoice_balances: () => db.invoices.map((i) => {
+      const p = db.patients.find((x) => x.id === i.patient_id);
+      const pays = db.payments.filter((x) => x.invoice_id === i.id);
+      const paid = pays.reduce((t, x) => t + x.amount_cents, 0);
+      const snap = i.patient_snapshot ?? p;
+      return {
+        id: i.id, number: i.number, status: i.status, patient_id: i.patient_id, patient_name: `${snap.first_name} ${snap.last_name}`, file_no: p?.file_no ?? null,
+        bill_to: i.bill_to, issue_date: i.issue_date, due_date: i.due_date, subtotal_cents: i.subtotal_cents, vat_cents: i.vat_cents, total_cents: i.total_cents,
+        paid_cents: paid, scheme_paid_cents: pays.filter((x) => x.payer === 'medical_aid').reduce((t, x) => t + x.amount_cents, 0),
+        balance_cents: i.total_cents - paid, is_overdue: i.status === 'issued' && i.total_cents - paid > 0 && i.due_date < today,
+      };
+    }),
+  };
+
   const rpc = {
+    issue_invoice: ({ p_invoice_id, p_issue_date }) => {
+      const inv = invOf(p_invoice_id);
+      if (!inv) throw new DbError('Invoice not found');
+      if (inv.status !== 'draft') throw new DbError('Only drafts can be issued');
+      if (!db.invoice_lines.some((l) => l.invoice_id === inv.id)) throw new DbError('Add at least one line before issuing');
+      const s = settings();
+      if (inv.bill_to === 'medical_aid') {
+        if (!s.practice_no) throw new DbError('Add the practice number (BHF/PCNS) in Settings before billing a medical aid');
+        const probs = codeProblems(inv);
+        if (probs.length) throw new DbError(`Check the ICD-10 codes: ${probs.join('; ')}`);
+      }
+      inv.vat_rate_bp = s.vat_registered ? s.vat_rate_bp : 0;
+      recalc(inv.id);
+      invoiceCounter += 1;
+      const date = p_issue_date ?? today;
+      const due = new Date(date + 'T00:00:00Z'); due.setUTCDate(due.getUTCDate() + s.payment_terms_days);
+      const m = db.medical_aid_memberships.find((x) => x.id === inv.membership_id);
+      Object.assign(inv, {
+        status: 'issued', seq: invoiceCounter, number: s.invoice_prefix + String(invoiceCounter).padStart(4, '0'), issue_date: date, due_date: due.toISOString().slice(0, 10),
+        patient_snapshot: { ...db.patients.find((p) => p.id === inv.patient_id) }, seller_snapshot: { ...s },
+        membership_snapshot: m ? { ...m, scheme_name: db.schemes.find((x) => x.id === m.scheme_id)?.name } : null, updated_at: now(),
+      });
+      return { ...inv };
+    },
+    void_invoice: ({ p_invoice_id, p_reason }) => {
+      if (!p_reason || !p_reason.trim()) throw new DbError('A reason is required to void an invoice');
+      if (db.payments.some((p) => p.invoice_id === p_invoice_id)) throw new DbError('This invoice has payments recorded. Remove them before voiding.');
+      if (db.claims.some((c) => c.invoice_id === p_invoice_id)) throw new DbError('This invoice has a medical aid claim. Remove the claim before voiding.');
+      const inv = db.invoices.find((i) => i.id === p_invoice_id && i.status === 'issued');
+      if (!inv) throw new DbError('Only issued invoices can be voided');
+      Object.assign(inv, { status: 'void', void_reason: p_reason.trim(), voided_at: now() });
+      return { ...inv };
+    },
+    invoice_code_problems: ({ p_invoice_id }) => codeProblems(invOf(p_invoice_id)),
+    visit_billing_codes: ({ p_encounter_id }) => [...new Set(db.clinical_notes.filter((n) => n.encounter_id === p_encounter_id && n.signed_at).flatMap((n) => n.icd10_codes))].sort(),
+    import_icd10_codes: ({ p_rows, p_replace, p_source }) => {
+      if (!me.is_admin) throw new DbError('Not allowed: only an admin can import the ICD-10 list');
+      if (p_replace) db.icd10_codes = [];
+      let n = 0;
+      for (const r of p_rows) {
+        if (!r.code || !r.description) continue;
+        db.icd10_codes = db.icd10_codes.filter((x) => x.code !== r.code).concat({ code: r.code, description: r.description, valid_clinical: r.valid_clinical !== false, valid_primary: r.valid_primary !== false, gender: r.gender ?? null });
+        n++;
+      }
+      if (p_source) Object.assign(settings(), { icd10_source: p_source, icd10_imported_at: now() });
+      return n;
+    },
     patient_clinical_record: ({ p_patient_id }) => {
       clinicianOnly();
       log(p_patient_id, 'view_clinical_record');
@@ -278,7 +395,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         if (!fn) return json(404, { message: `fake: no rpc ${name}` });
         return json(200, fn(body ? JSON.parse(body) : {}));
       }
-      if (!db[name]) return json(404, { message: `fake: no table ${name}` });
+      if (!db[name] && !views[name]) return json(404, { message: `fake: no table ${name}` });
+      const tableRows = () => (views[name] ? views[name]() : db[name]);
       const filters = parseFilters(u.searchParams);
       const select = u.searchParams.get('select');
       if (method === 'HEAD') {
@@ -287,7 +405,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       }
       if (method === 'GET') {
         if (name === 'access_log' && !me.is_admin) return finish([], select);
-        let rows = db[name].filter((r) => filters.every((f) => f(r)));
+        let rows = tableRows().filter((r) => filters.every((f) => f(r)));
         rows = applyOrder(rows, u.searchParams.get('order'));
         const limit = u.searchParams.get('limit');
         rows = rows.slice(0, limit ? Number(limit) : undefined);
@@ -300,6 +418,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
           beforeInsert(name, row);
           afterWrite(name, row);
           db[name].push(row);
+          if (name === 'invoice_lines') recalc(row.invoice_id);
           return row;
         });
         return finish(created, select);
@@ -308,12 +427,29 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         const patch = JSON.parse(body);
         if (name === 'practice_settings' && !me.is_admin) return finish([], select);
         if (name === 'staff' && !me.is_admin) return finish([], select);
+        if (name === 'billing_items' && !me.is_admin) return finish([], select);
+        if (name === 'invoices') for (const r of db.invoices.filter((x) => filters.every((f) => f(x)))) {
+          if (r.status !== 'draft') throw new DbError(`Invoice ${r.number} is ${r.status}: it cannot be changed. Void it and issue a new one.`);
+        }
         const rows = db[name].filter((r) => filters.every((f) => f(r)));
         rows.forEach((r) => {
           Object.assign(r, patch, 'updated_at' in r ? { updated_at: now() } : {});
           afterWrite(name, r);
         });
         return finish(rows, select);
+      }
+      if (method === 'DELETE') {
+        const rows = db[name].filter((r) => filters.every((f) => f(r)));
+        let deleted = rows;
+        if (name === 'invoices') deleted = rows.filter((r) => r.status === 'draft');
+        if (name === 'invoice_lines' && rows.some((l) => invOf(l.invoice_id)?.status !== 'draft')) throw new DbError('Lines of an issued or void invoice cannot be changed');
+        if (name === 'payments' && rows.some((p) => invOf(p.invoice_id)?.status !== 'issued')) throw new DbError('Payments can only be recorded against issued invoices');
+        if (name === 'claims' && rows.some((c) => db.payments.some((p) => p.claim_id === c.id))) throw new DbError('update or delete on table "claims" violates foreign key constraint', 409, '23503');
+        if (['patients', 'expenses', 'medical_aid_memberships', 'documents'].includes(name)) throw new DbError(`permission denied for table ${name}`, 403, '42501');
+        db[name] = db[name].filter((r) => !deleted.includes(r));
+        if (name === 'invoices') db.invoice_lines = db.invoice_lines.filter((l) => !deleted.some((d) => d.id === l.invoice_id));
+        if (name === 'invoice_lines') new Set(deleted.map((d) => d.invoice_id)).forEach(recalc);
+        return finish(deleted, select);
       }
       return json(405, { message: 'fake: method not allowed' });
     } catch (err) {

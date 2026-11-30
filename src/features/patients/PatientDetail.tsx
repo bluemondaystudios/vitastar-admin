@@ -11,6 +11,7 @@ import { Icon } from '../../ui/Icon';
 import { MedicalAidSection } from './MedicalAidSection';
 import { DocumentsSection } from './DocumentsSection';
 import { VisitsSection } from '../clinical/VisitsSection';
+import { AccountSection } from './AccountSection';
 
 function Row({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) return null;
@@ -63,6 +64,8 @@ export function PatientDetail() {
       ) : null}
 
       <VisitsSection patientId={p.id} />
+
+      <AccountSection patientId={p.id} />
 
       <DocumentsSection patientId={p.id} />
 

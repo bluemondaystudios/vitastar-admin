@@ -19,7 +19,8 @@ const TABS: [Tab, Tab, Tab, Tab] = [
 const QUICK_ACTIONS: { label: string; hint: string; icon: IconName; to?: string }[] = [
   { label: 'New patient', hint: 'Register someone at reception', icon: 'person', to: '/patients/new' },
   { label: 'Book appointment', hint: 'Phone, WhatsApp or walk-in', icon: 'clock' },
-  { label: 'New invoice', hint: 'Bill a visit, cash or medical aid', icon: 'invoice' },
+  { label: 'New invoice', hint: 'Bill a visit, cash or medical aid', icon: 'invoice', to: '/billing/new' },
+  { label: 'Record payment', hint: 'Money received for an invoice', icon: 'cash', to: '/billing?filter=unpaid' },
   { label: 'Log expense', hint: 'Snap the slip', icon: 'camera' },
 ];
 

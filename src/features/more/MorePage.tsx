@@ -7,7 +7,8 @@ import { roleLabel } from '../../lib/roles';
 import { Icon, type IconName } from '../../ui/Icon';
 
 const ITEMS: { label: string; icon: IconName; hint: string; to?: string; adminOnly?: boolean }[] = [
-  { label: 'Settings', icon: 'settings', hint: 'Practice, bank and VAT details', to: '/settings' },
+  { label: 'Settings', icon: 'settings', hint: 'Practice, bank, VAT and ICD-10 list', to: '/settings' },
+  { label: 'Price list', icon: 'invoice', hint: 'Usual fees with tariff codes', to: '/settings/prices' },
   { label: 'Staff', icon: 'shield', hint: 'Who has access, and their role', to: '/staff' },
   { label: 'Access log', icon: 'clock', hint: 'Who opened clinical information (admins)', to: '/access-log', adminOnly: true },
   { label: 'Expenses', icon: 'receipt', hint: 'Practice costs with receipt photos' },

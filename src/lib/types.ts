@@ -89,6 +89,8 @@ export interface PracticeSettings {
   financial_year_start_month: number;
   idle_sign_out_minutes: number;
   last_backup_at: string | null;
+  icd10_source?: string | null;
+  icd10_imported_at?: string | null;
   updated_at: string;
 }
 
@@ -150,4 +152,115 @@ export interface AccessLogEntry {
   action: 'view_clinical_record' | 'view_documents' | 'open_document';
   detail: string | null;
   patients: { first_name: string; last_name: string; file_no: string | null } | null;
+}
+
+// ---------------------------------------------------------------------------
+// Billing
+// ---------------------------------------------------------------------------
+
+export type InvoiceStatusDb = 'draft' | 'issued' | 'void';
+export type BillTo = 'patient' | 'medical_aid';
+export type PaymentMethod = 'eft' | 'cash' | 'card' | 'other';
+export type Payer = 'patient' | 'medical_aid';
+export type ClaimStatus = 'submitted' | 'paid' | 'part_paid' | 'rejected';
+
+export interface Invoice {
+  id: string;
+  seq: number | null;
+  number: string | null;
+  status: InvoiceStatusDb;
+  patient_id: string;
+  encounter_id: string | null;
+  bill_to: BillTo;
+  membership_id: string | null;
+  patient_snapshot: Patient | null;
+  membership_snapshot: (Membership & { scheme_name: string }) | null;
+  seller_snapshot: PracticeSettings | null;
+  issue_date: string | null;
+  due_date: string | null;
+  notes: string | null;
+  vat_rate_bp: number;
+  subtotal_cents: number;
+  vat_cents: number;
+  total_cents: number;
+  void_reason: string | null;
+  voided_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface InvoiceLine {
+  id: string;
+  invoice_id: string;
+  position: number;
+  service_date: string | null;
+  description: string;
+  tariff_code: string | null;
+  icd10_codes: string[];
+  nappi_code: string | null;
+  quantity: number;
+  unit_price_cents: number;
+  amount_cents: number;
+}
+
+export interface Payment {
+  id: string;
+  invoice_id: string;
+  payer: Payer;
+  claim_id: string | null;
+  paid_on: string;
+  amount_cents: number;
+  method: PaymentMethod;
+  reference: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface Claim {
+  id: string;
+  invoice_id: string;
+  membership_id: string;
+  submitted_on: string;
+  claimed_cents: number;
+  status: ClaimStatus;
+  scheme_reference: string | null;
+  rejection_reason: string | null;
+  notes: string | null;
+  created_at: string;
+}
+
+export interface InvoiceWithDetails extends Invoice {
+  invoice_lines: InvoiceLine[];
+  payments: Payment[];
+  claims: Claim[];
+}
+
+export interface InvoiceBalance {
+  id: string;
+  number: string | null;
+  status: InvoiceStatusDb;
+  patient_id: string;
+  patient_name: string;
+  file_no: string | null;
+  bill_to: BillTo;
+  issue_date: string | null;
+  due_date: string | null;
+  subtotal_cents: number;
+  vat_cents: number;
+  total_cents: number;
+  paid_cents: number;
+  scheme_paid_cents: number;
+  balance_cents: number;
+  is_overdue: boolean | null;
+  created_at?: string;
+}
+
+export interface BillingItem {
+  id: string;
+  description: string;
+  tariff_code: string | null;
+  nappi_code: string | null;
+  unit_price_cents: number;
+  active: boolean;
+  position: number;
 }

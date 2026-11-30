@@ -4,7 +4,13 @@ import { RequireAuth } from './features/auth/RequireAuth';
 import { SignInPage } from './features/auth/SignInPage';
 import { HomePage } from './features/dashboard/HomePage';
 import { PatientsPage } from './features/patients/PatientsPage';
+import { lazy, Suspense } from 'react';
 import { BillingPage } from './features/billing/BillingPage';
+import { InvoiceEditorPage } from './features/billing/InvoiceEditorPage';
+import { PriceListPage } from './features/settings/PriceListPage';
+
+// The PDF library is large, so the invoice screen (which builds PDFs) loads on first use.
+const InvoiceDetailPage = lazy(() => import('./features/billing/InvoiceDetailPage'));
 import { MorePage } from './features/more/MorePage';
 import { PatientDetail } from './features/patients/PatientDetail';
 import { EditPatientPage, NewPatientPage } from './features/patients/PatientEditPages';
@@ -36,6 +42,17 @@ export const router = createHashRouter([
       { path: 'settings', element: <SettingsPage /> },
       { path: 'staff', element: <StaffPage /> },
       { path: 'billing', element: <BillingPage /> },
+      { path: 'billing/new', element: <InvoiceEditorPage /> },
+      { path: 'billing/:id/edit', element: <InvoiceEditorPage /> },
+      {
+        path: 'billing/:id',
+        element: (
+          <Suspense fallback={<div className="page" aria-busy="true" />}>
+            <InvoiceDetailPage />
+          </Suspense>
+        ),
+      },
+      { path: 'settings/prices', element: <PriceListPage /> },
       { path: 'more', element: <MorePage /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
