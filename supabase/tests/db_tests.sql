@@ -369,6 +369,13 @@ reset role;
 update public.practice_settings set require_mfa = true;
 set role authenticated;
 
+-- ===== Supabase refuses DELETE or UPDATE without WHERE (safeupdate), even inside functions =====
+select pg_temp.ok(not exists (
+  select 1 from pg_proc
+  where pronamespace = 'public'::regnamespace
+    and (prosrc ~* '\mdelete\s+from\s+[a-z0-9_.]+\s*;' or prosrc ~* '\mupdate\s+[a-z0-9_.]+\s+set\s+[^;]*?;' and prosrc !~* '\mupdate\s+[a-z0-9_.]+\s+set\s+[^;]*\mwhere\M[^;]*;')),
+  'no database function deletes or updates without a WHERE clause (Supabase would refuse it)');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';

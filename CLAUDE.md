@@ -77,7 +77,7 @@ React 19, Vite, TypeScript (strict), React Router (**hash router**), `@supabase/
 
 **Forms:** save errors are shown from the mutation's error state; wrap `mutateAsync` in `attempt()` (src/lib/attempt.ts) so a failed save never becomes an unhandled rejection.
 
-**Gotchas carried over from EDRAM:** jsPDF can't draw the special spaces `Intl` uses in `en-ZA` amounts (use `plainSpaces`); inputs at 16px or more; `inputmode` for amounts and phones. **MFA re-checks** are keyed on the session's `aal`, not the token: the browser refreshes the token when you return from the authenticator app, and keying on the token restarted enrolment with a new QR code (fixed in 1.0.1; `e2e/phase0.cjs` guards it). **Also:** Supabase returns the MFA QR code as an unencoded SVG data URL; `safeSvgDataUrl()` re-encodes it.
+**Gotchas carried over from EDRAM:** jsPDF can't draw the special spaces `Intl` uses in `en-ZA` amounts (use `plainSpaces`); inputs at 16px or more; `inputmode` for amounts and phones. **MFA re-checks** are keyed on the session's `aal`, not the token: the browser refreshes the token when you return from the authenticator app, and keying on the token restarted enrolment with a new QR code (fixed in 1.0.1; `e2e/phase0.cjs` guards it). **Also:** Supabase returns the MFA QR code as an unencoded SVG data URL; `safeSvgDataUrl()` re-encodes it. **Supabase refuses `DELETE`/`UPDATE` without `WHERE`** (safeupdate), even inside functions: use `where true` to mean every row. `db_tests.sql` checks every function for it, and the fake refuses a `WHERE`-less delete (migration `0008_icd10_import_fix.sql` fixed the ICD-10 import).
 
 ## 6. Repo layout
 
@@ -104,7 +104,7 @@ Step by step, with direct links to this project's Supabase screens (`qlvpqgqogld
 
 
 1. **Supabase:** project `qlvpqgqogldnaminjbtu`, on the free plan for now (Pro later). Auth: Email on, **sign-ups off**, **MFA (TOTP) enabled**. Site URL is the app's address. Add each staff user under Auth → Users.
-2. **Database:** run the migrations in order (`0001_init.sql`, `0002_grants.sql`, `0003_patients_and_staff.sql`, `0004_billing.sql`, `0005_records.sql`, `0006_diary.sql`, `0007_mfa_switch.sql`) in the SQL editor. Then add staff:
+2. **Database:** run the migrations in order (`0001_init.sql`, `0002_grants.sql`, `0003_patients_and_staff.sql`, `0004_billing.sql`, `0005_records.sql`, `0006_diary.sql`, `0007_mfa_switch.sql`, `0008_icd10_import_fix.sql`) in the SQL editor. Then add staff:
    ```sql
    insert into public.staff (user_id, display_name, role, is_admin, hpcsa_no) values
      ('<doctor-user-id>', 'Dr A.H. Narotam', 'clinician', true, '<HPCSA no>'),
