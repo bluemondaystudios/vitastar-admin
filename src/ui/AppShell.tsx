@@ -8,17 +8,20 @@ import { roleLabel } from '../lib/roles';
 import { useStaff } from '../features/auth/StaffContext';
 
 type Tab = { to: string; label: string; icon: IconName; end?: boolean };
-const TABS: [Tab, Tab, Tab, Tab] = [
+// Rail (laptop): everything. Bottom bar (phone): four around the New button; Billing is under More there.
+const RAIL: Tab[] = [
   { to: '/', label: 'Today', icon: 'home', end: true },
+  { to: '/diary', label: 'Diary', icon: 'calendar' },
   { to: '/patients', label: 'Patients', icon: 'users' },
   { to: '/billing', label: 'Billing', icon: 'invoice' },
   { to: '/more', label: 'More', icon: 'more' },
 ];
+const BOTTOM: [Tab, Tab, Tab, Tab] = [RAIL[0]!, RAIL[1]!, RAIL[2]!, RAIL[4]!];
 
 // Quick actions without a screen yet show as "coming soon".
 const QUICK_ACTIONS: { label: string; hint: string; icon: IconName; to?: string }[] = [
   { label: 'New patient', hint: 'Register someone at reception', icon: 'person', to: '/patients/new' },
-  { label: 'Book appointment', hint: 'Phone, WhatsApp or walk-in', icon: 'clock' },
+  { label: 'Book appointment', hint: 'Phone, WhatsApp or walk-in', icon: 'calendar', to: '/diary?book=1' },
   { label: 'New invoice', hint: 'Bill a visit, cash or medical aid', icon: 'invoice', to: '/billing/new' },
   { label: 'Record payment', hint: 'Money received for an invoice', icon: 'cash', to: '/billing?filter=unpaid' },
   { label: 'Log expense', hint: 'Snap the slip', icon: 'camera', to: '/expenses/new' },
@@ -38,7 +41,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const staff = useStaff();
   const [quickOpen, setQuickOpen] = useState(false);
-  const [first, second, third, fourth] = TABS;
+  const [first, second, third, fourth] = BOTTOM;
 
   const newButton = (className: string) => (
     <button type="button" className={className} onClick={() => setQuickOpen(true)} aria-haspopup="dialog">
@@ -68,7 +71,7 @@ export function AppShell() {
 
       <nav className="rail" aria-label="Main">
         {newButton('rail-new btn btn-primary')}
-        {TABS.map((t) => (
+        {RAIL.map((t) => (
           <TabLink key={t.to} {...t} />
         ))}
       </nav>

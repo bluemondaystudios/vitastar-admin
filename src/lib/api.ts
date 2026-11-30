@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { AccessLogEntry, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
+import type { AccessLogEntry, Appointment, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
 import { batches, type MitRow } from './mit';
 import { receiptPath } from './receipts';
@@ -785,6 +785,93 @@ export function useExpensesSince(fromIso: string) {
       const { data, error } = await requireSupabase().from('expenses').select('amount_cents').is('deleted_at', null).gte('spent_on', fromIso);
       if (error) throw error;
       return (data as { amount_cents: number }[]).reduce((s, e) => s + Number(e.amount_cents), 0);
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Appointments diary
+// ---------------------------------------------------------------------------
+
+const APPOINTMENT_SELECT = '*,patients(first_name,last_name,preferred_name,file_no,phone)';
+
+/** Bookings starting in [fromIso, toIso), earliest first. */
+export function useAppointments(fromIso: string, toIso: string) {
+  return useQuery({
+    queryKey: ['appointments', fromIso, toIso],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('appointments').select(APPOINTMENT_SELECT)
+        .gte('starts_at', fromIso).lt('starts_at', toIso).order('starts_at');
+      if (error) throw error;
+      return data as Appointment[];
+    },
+  });
+}
+
+export function usePatientAppointments(patientId: string | undefined, fromIso: string) {
+  return useQuery({
+    queryKey: ['appointments', 'patient', patientId, fromIso],
+    enabled: !!patientId,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('appointments').select(APPOINTMENT_SELECT)
+        .eq('patient_id', patientId!).gte('starts_at', fromIso).order('starts_at').limit(10);
+      if (error) throw error;
+      return data as Appointment[];
+    },
+  });
+}
+
+export function useAppointment(id: string | undefined) {
+  return useQuery({
+    queryKey: ['appointments', 'one', id],
+    enabled: !!id,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('appointments').select(APPOINTMENT_SELECT).eq('id', id!).single();
+      if (error) throw error;
+      return data as Appointment;
+    },
+  });
+}
+
+export type AppointmentInput = Omit<Appointment, 'id' | 'created_at' | 'encounter_id' | 'patients'>;
+
+export function useSaveAppointment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...values }: Partial<AppointmentInput> & { id?: string }) => {
+      const sb = requireSupabase();
+      const q = id ? sb.from('appointments').update(values).eq('id', id) : sb.from('appointments').insert(values);
+      const { data, error } = await q.select('id').single();
+      if (error) throw error;
+      return (data as { id: string }).id;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['appointments'] }),
+  });
+}
+
+export function useDeleteAppointment() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await requireSupabase().from('appointments').delete().eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['appointments'] }),
+  });
+}
+
+/** The patient has arrived: starts their visit and links it to the booking. */
+export function useCheckIn() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await requireSupabase().rpc('check_in_appointment', { p_appointment_id: id });
+      if (error) throw error;
+      return data as Appointment;
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['appointments'] });
+      void qc.invalidateQueries({ queryKey: ['encounters'] });
     },
   });
 }

@@ -11,7 +11,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     doctor: { id: '00000000-0000-0000-0000-00000000000d', email: 'doctor@example.com', display_name: 'Dr A.H. Narotam', role: 'clinician', is_admin: true },
     reception: { id: '00000000-0000-0000-0000-00000000000c', email: 'reception@example.com', display_name: 'Lindiwe Khumalo', role: 'reception', is_admin: false },
   };
-  const me = people[as];
+  let me = people[as];
   const ts = '2026-11-01T08:00:00Z';
   const now = () => new Date().toISOString();
   const uuid = () => crypto.randomUUID();
@@ -23,7 +23,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       address: 'K90 Centre, Suite N5B, Cnr North Rand & Rondebult Rd, Jansen Park, Boksburg, 1459', phone: '010 500 0323', alt_phone: '081 027 2523',
       email: 'info@vitastar.co.za', bank_name: null, account_name: null, account_no: null, branch_code: null, account_type: null,
       vat_registered: false, vat_no: null, vat_rate_bp: 1500, file_prefix: 'VS-', invoice_prefix: 'INV-', payment_terms_days: 30,
-      invoice_footer: 'Thank you for choosing Vitastar Medical Centre.', financial_year_start_month: 3, idle_sign_out_minutes: 15, last_backup_at: null, updated_at: ts,
+      invoice_footer: 'Thank you for choosing Vitastar Medical Centre.', financial_year_start_month: 3, idle_sign_out_minutes: 15, diary_start: '08:00:00', diary_end: '17:00:00', slot_minutes: 15, last_backup_at: null, updated_at: ts,
     }],
     schemes: ['Affinity Health', 'Bestmed', 'Bonitas', 'Discovery Health', 'Kaelo', 'Sizwe Hosmed'].map((name) => ({ id: uuid(), name, active: true })),
     patients: [],
@@ -62,6 +62,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     invoice_lines: () => ({ id: uuid(), position: 0, service_date: null, tariff_code: null, icd10_codes: [], nappi_code: null, quantity: 1 }),
     payments: () => ({ id: uuid(), payer: 'patient', claim_id: null, paid_on: today, method: 'eft', reference: null, notes: null, created_at: now() }),
     claims: () => ({ id: uuid(), submitted_on: today, status: 'submitted', scheme_reference: null, rejection_reason: null, notes: null, created_at: now(), updated_at: now() }),
+    appointments: () => ({ id: uuid(), patient_id: null, caller_name: null, caller_phone: null, duration_minutes: 15, kind: 'in_person', reason: null, clinician_id: null,
+      status: 'booked', source: 'phone', encounter_id: null, notes: null, created_at: now(), updated_at: now() }),
     expenses: () => ({ id: uuid(), vat_cents: 0, supplier: null, description: null, payment_method: 'card', receipt_path: null, deleted_at: null, created_at: now(), updated_at: now() }),
     billing_items: () => ({ id: uuid(), tariff_code: null, nappi_code: null, active: true, position: 0, created_at: now(), updated_at: now() }),
     encounters: () => ({ id: uuid(), seen_at: now(), kind: 'in_person', reason: null, clinician_id: null, created_at: now(), updated_at: now() }),
@@ -84,6 +86,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     if (table === 'payments' && invOf(row.invoice_id)?.status !== 'issued') throw new DbError('Payments can only be recorded against issued invoices');
     if (table === 'claims' && invOf(row.invoice_id)?.status !== 'issued') throw new DbError('Claims can only be made for issued invoices');
     if (table === 'billing_items' && !me.is_admin) throw new DbError('new row violates row-level security policy for table "billing_items"', 403, '42501');
+    if (table === 'appointments' && !row.patient_id && !row.caller_name) throw new DbError('new row for relation "appointments" violates check constraint "who_is_coming"', 400, '23514');
     if (table === 'schemes' && db.schemes.some((s) => s.name === row.name)) throw new DbError('duplicate key value violates unique constraint "schemes_name_key"', 409, '23505');
   }
   function afterWrite(table, row) {
@@ -239,6 +242,16 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         patient_clinical: clin ? db.patient_clinical : null,
         clinical_notes: clin ? db.clinical_notes.filter((n) => n.signed_at) : null,
       };
+    },
+    check_in_appointment: ({ p_appointment_id }) => {
+      const a = db.appointments.find((x) => x.id === p_appointment_id);
+      if (!a) throw new DbError('Appointment not found');
+      if (!a.patient_id) throw new DbError(`Register ${a.caller_name ?? 'the caller'} as a patient first, then mark them as arrived`);
+      if (a.status !== 'booked') throw new DbError(`This appointment is already marked as ${a.status.replace('_', '-')}`);
+      const e = { id: uuid(), patient_id: a.patient_id, seen_at: now(), kind: a.kind, reason: a.reason, clinician_id: a.clinician_id, created_at: now(), updated_at: now() };
+      db.encounters.push(e);
+      Object.assign(a, { status: 'arrived', encounter_id: e.id, updated_at: now() });
+      return { ...a };
     },
     record_backup: () => {
       if (!me.is_admin) throw new DbError('Not allowed: only an admin can make a backup');
@@ -474,6 +487,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         if (name === 'invoice_lines' && rows.some((l) => invOf(l.invoice_id)?.status !== 'draft')) throw new DbError('Lines of an issued or void invoice cannot be changed');
         if (name === 'payments' && rows.some((p) => invOf(p.invoice_id)?.status !== 'issued')) throw new DbError('Payments can only be recorded against issued invoices');
         if (name === 'claims' && rows.some((c) => db.payments.some((p) => p.claim_id === c.id))) throw new DbError('update or delete on table "claims" violates foreign key constraint', 409, '23503');
+        if (name === 'appointments' && rows.some((a) => a.encounter_id || new Date(a.starts_at).getTime() < Date.now() - 86400000)) throw new DbError('Past or attended appointments are kept. Mark it as cancelled or no-show instead.');
         if (['patients', 'expenses', 'medical_aid_memberships', 'documents'].includes(name)) throw new DbError(`permission denied for table ${name}`, 403, '42501');
         db[name] = db[name].filter((r) => !deleted.includes(r));
         if (name === 'invoices') db.invoice_lines = db.invoice_lines.filter((l) => !deleted.some((d) => d.id === l.invoice_id));
@@ -486,7 +500,9 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     }
   }
 
-  return { handle, db, storage };
+  /** Sign in as someone else against the same data (e.g. reception books, the doctor sees it). */
+  const setUser = (who) => { me = people[who]; verified = false; };
+  return { handle, db, storage, setUser };
 }
 
 module.exports = { createFakeSupabase };

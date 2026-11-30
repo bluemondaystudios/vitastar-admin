@@ -12,6 +12,7 @@ import { MedicalAidSection } from './MedicalAidSection';
 import { DocumentsSection } from './DocumentsSection';
 import { VisitsSection } from '../clinical/VisitsSection';
 import { AccountSection } from './AccountSection';
+import { PatientAppointments } from '../diary/PatientAppointments';
 
 function Row({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) return null;
@@ -62,6 +63,8 @@ export function PatientDetail() {
           <Icon name="chevron" className="muted" />
         </Link>
       ) : null}
+
+      <PatientAppointments patientId={p.id} />
 
       <VisitsSection patientId={p.id} />
 

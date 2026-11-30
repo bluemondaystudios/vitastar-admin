@@ -31,6 +31,7 @@ const PATHS = {
   droplet: 'M12 2.7 6.3 9.4a8 8 0 1 0 11.4 0z',
   parking: 'M4 3h16v18H4zM9 17V7h4a3 3 0 0 1 0 6H9',
   phone: 'M7 2h10v20H7zM11 18h2',
+  calendar: 'M4 5h16v16H4zM4 10h16M9 3v4M15 3v4M8 14h2M14 14h2M8 18h2',
   pill: 'M10.5 20.5 3.5 13.5a5 5 0 0 1 7-7l7 7a5 5 0 0 1-7 7zM8.5 8.5l7 7',
   building: 'M4 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17M16 9h3a1 1 0 0 1 1 1v11M2 21h20M8 7h4M8 11h4M8 15h4',
   bolt: 'M13 2 4 14h7l-1 8 9-12h-7z',

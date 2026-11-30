@@ -6,6 +6,7 @@ import { formatDate, localDayBounds, todayISO } from '../../lib/dates';
 import { greeting, greetingName } from '../../lib/greeting';
 import { usePatientSearch, useSettings, useTodaysEncounters } from '../../lib/api';
 import { backupDue, daysSinceBackup } from '../../lib/backupReminder';
+import { TodayAppointments } from '../diary/TodayAppointments';
 import { ageSex, patientName } from '../../lib/patientDisplay';
 
 export function HomePage() {
@@ -42,6 +43,8 @@ export function HomePage() {
         <Link to="/patients/new" className="btn btn-primary"><Icon name="plus" /> New patient</Link>
       </div>
 
+      <TodayAppointments />
+
       {visits.data && visits.data.length > 0 ? (
         <section className="section">
           <h2>Today's visits ({visits.data.length})</h2>
@@ -65,7 +68,7 @@ export function HomePage() {
         <h2>Recent patients</h2>
         {recent.data && recent.data.length === 0 ? (
           <EmptyState icon="users" title="No patients yet">
-            Register your first patient with <strong>New patient</strong>. Today's appointments will also show here once the diary is set up.
+            Register your first patient with <strong>New patient</strong>.
           </EmptyState>
         ) : null}
         {recent.data && recent.data.length > 0 ? (

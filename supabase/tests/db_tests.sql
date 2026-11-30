@@ -326,6 +326,26 @@ select pg_temp.ok((select (r ->> 'includes_clinical')::boolean and jsonb_array_l
 select pg_temp.ok(exists (select 1 from access_log where action = 'export_clinical' and patient_id is null and detail like 'Backup with clinical records of 1 patients'),
                   'a backup with clinical records is logged');
 
+-- ===== Phase 5: diary =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select diary_start = '08:00' and slot_minutes = 15 from practice_settings), 'diary hours default to 08:00, 15-minute slots');
+insert into appointments (id, caller_name, caller_phone, starts_at, source) values
+  ('40000000-0000-0000-0000-000000000001', 'New caller', '083 000 0001', now() + interval '1 hour', 'whatsapp');
+select pg_temp.expect_error($q$ select check_in_appointment('40000000-0000-0000-0000-000000000001') $q$, 'Register New caller as a patient first');
+update appointments set patient_id = 'a0000000-0000-0000-0000-000000000003' where id = '40000000-0000-0000-0000-000000000001';
+select pg_temp.ok((select status = 'arrived' and encounter_id is not null from check_in_appointment('40000000-0000-0000-0000-000000000001')),
+                  'checking in starts a visit and links it');
+select pg_temp.ok(exists (select 1 from encounters e join appointments a on a.encounter_id = e.id
+                          where a.id = '40000000-0000-0000-0000-000000000001' and e.patient_id = 'a0000000-0000-0000-0000-000000000003'),
+                  'the visit is for the booked patient');
+select pg_temp.expect_error($q$ select check_in_appointment('40000000-0000-0000-0000-000000000001') $q$, 'already marked as arrived');
+select pg_temp.expect_error($q$ delete from appointments where id = '40000000-0000-0000-0000-000000000001' $q$, 'are kept');
+insert into appointments (id, patient_id, starts_at) values ('40000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000002', now() + interval '2 days');
+delete from appointments where id = '40000000-0000-0000-0000-000000000002';
+select pg_temp.ok(not exists (select 1 from appointments where id = '40000000-0000-0000-0000-000000000002'), 'a future booking made by mistake can be deleted');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.expect_error($q$ update practice_settings set diary_end = '07:00' $q$, 'diary_hours');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';
@@ -345,6 +365,7 @@ select pg_temp.ok(not exists (select 1 from staff_list()) and not exists (select
 select pg_temp.expect_error($q$ insert into patients (first_name, last_name) values ('x', 'y') $q$, 'row-level security');
 select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000002') $q$, 'Not allowed');
 select pg_temp.expect_error($q$ select patient_documents('a0000000-0000-0000-0000-000000000001') $q$, 'Not allowed');
+select pg_temp.expect_error($q$ select check_in_appointment('40000000-0000-0000-0000-000000000001') $q$, 'Not allowed');
 select pg_temp.expect_error($q$ insert into storage.objects (bucket_id, name) values ('receipts', 'x.jpg') $q$, 'row-level security');
 
 -- ===== Not signed in (anon) =====

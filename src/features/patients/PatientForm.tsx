@@ -47,20 +47,20 @@ type FormOut = z.output<typeof schema>;
 
 const blank = (v: string | null | undefined) => v ?? '';
 
-export function PatientForm({ patient, onSaved }: { patient?: Patient; onSaved: (p: Patient) => void }) {
+export function PatientForm({ patient, prefill, onSaved }: { patient?: Patient; prefill?: Partial<Pick<Patient, 'first_name' | 'last_name' | 'phone'>>; onSaved: (p: Patient) => void }) {
   const online = useOnline();
   const save = useSavePatient();
   const { register, handleSubmit, formState, getValues, setValue } = useForm<FormIn, unknown, FormOut>({
     resolver: zodResolver(schema),
     defaultValues: {
-      first_name: blank(patient?.first_name),
-      last_name: blank(patient?.last_name),
+      first_name: blank(patient?.first_name ?? prefill?.first_name),
+      last_name: blank(patient?.last_name ?? prefill?.last_name),
       preferred_name: blank(patient?.preferred_name),
       id_number: blank(patient?.id_number),
       passport_no: blank(patient?.passport_no),
       date_of_birth: blank(patient?.date_of_birth),
       sex: patient?.sex ?? '',
-      phone: blank(patient?.phone),
+      phone: blank(patient?.phone ?? prefill?.phone),
       alt_phone: blank(patient?.alt_phone),
       email: blank(patient?.email),
       address: blank(patient?.address),

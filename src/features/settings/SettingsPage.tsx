@@ -41,8 +41,12 @@ const schema = z
     invoice_footer: text(200),
     financial_year_start_month: z.string().transform(Number),
     idle_sign_out_minutes: whole('Between 5 and 240 minutes', 5, 240),
+    diary_start: z.string().regex(/^\d{2}:\d{2}/, 'Choose the opening time'),
+    diary_end: z.string().regex(/^\d{2}:\d{2}/, 'Choose the closing time'),
+    slot_minutes: z.string().transform(Number),
   })
-  .refine((v) => !v.vat_registered || v.vat_no, { path: ['vat_no'], message: 'A VAT-registered practice must show its VAT number on invoices' });
+  .refine((v) => !v.vat_registered || v.vat_no, { path: ['vat_no'], message: 'A VAT-registered practice must show its VAT number on invoices' })
+  .refine((v) => v.diary_end.slice(0, 5) > v.diary_start.slice(0, 5), { path: ['diary_end'], message: 'Closing time must be after opening time' });
 type FormIn = z.input<typeof schema>;
 type FormOut = z.output<typeof schema>;
 
@@ -71,6 +75,7 @@ export function SettingsPage() {
       file_prefix: s.file_prefix, invoice_prefix: s.invoice_prefix, payment_terms_days: String(s.payment_terms_days),
       invoice_footer: t(s.invoice_footer), financial_year_start_month: String(s.financial_year_start_month),
       idle_sign_out_minutes: String(s.idle_sign_out_minutes),
+      diary_start: (s.diary_start ?? '08:00').slice(0, 5), diary_end: (s.diary_end ?? '17:00').slice(0, 5), slot_minutes: String(s.slot_minutes ?? 15),
     });
   }, [q.data, reset]);
 
@@ -147,6 +152,19 @@ export function SettingsPage() {
         <Field id="s-fy" label="Financial year starts in">
           <select id="s-fy" className="input" {...register('financial_year_start_month')}>
             {MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}
+          </select>
+        </Field>
+      </fieldset>
+
+      <fieldset className="fieldset card" disabled={!canEdit}>
+        <legend>Diary</legend>
+        <div className="row-2">
+          <Field id="s-open" label="Opens" error={e.diary_start?.message}><input id="s-open" className="input" type="time" {...register('diary_start')} /></Field>
+          <Field id="s-close" label="Closes" error={e.diary_end?.message}><input id="s-close" className="input" type="time" {...register('diary_end')} /></Field>
+        </div>
+        <Field id="s-slot" label="Slot length">
+          <select id="s-slot" className="input" {...register('slot_minutes')}>
+            {[5, 10, 15, 20, 30].map((m) => <option key={m} value={m}>{m} minutes</option>)}
           </select>
         </Field>
       </fieldset>

@@ -89,6 +89,9 @@ export interface PracticeSettings {
   financial_year_start_month: number;
   idle_sign_out_minutes: number;
   last_backup_at: string | null;
+  diary_start?: string;
+  diary_end?: string;
+  slot_minutes?: number;
   icd10_source?: string | null;
   icd10_imported_at?: string | null;
   updated_at: string;
@@ -278,4 +281,22 @@ export interface Expense {
   deleted_at: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface Appointment {
+  id: string;
+  patient_id: string | null;
+  caller_name: string | null;
+  caller_phone: string | null;
+  starts_at: string;
+  duration_minutes: number;
+  kind: EncounterKind;
+  reason: string | null;
+  clinician_id: string | null;
+  status: import('./diary').AppointmentStatus;
+  source: import('./diary').BookingSource;
+  encounter_id: string | null;
+  notes: string | null;
+  created_at: string;
+  patients?: Pick<Patient, 'first_name' | 'last_name' | 'preferred_name' | 'file_no' | 'phone'> | null;
 }
