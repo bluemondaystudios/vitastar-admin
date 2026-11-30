@@ -1,15 +1,16 @@
 import { useState } from 'react';
+import { Link } from 'react-router';
 import { useAuth } from '../auth/AuthProvider';
 import { useStaff } from '../auth/StaffContext';
 import { signOut } from '../auth/signOut';
 import { roleLabel } from '../../lib/roles';
 import { Icon, type IconName } from '../../ui/Icon';
 
-const ITEMS: { label: string; icon: IconName; hint: string }[] = [
+const ITEMS: { label: string; icon: IconName; hint: string; to?: string }[] = [
+  { label: 'Settings', icon: 'settings', hint: 'Practice, bank and VAT details', to: '/settings' },
+  { label: 'Staff', icon: 'shield', hint: 'Who has access, and their role', to: '/staff' },
   { label: 'Expenses', icon: 'receipt', hint: 'Practice costs with receipt photos' },
   { label: 'Reports and export', icon: 'chart', hint: 'Tax-year totals and the pack for SARS' },
-  { label: 'Settings', icon: 'settings', hint: 'Practice, bank and VAT details' },
-  { label: 'Staff', icon: 'shield', hint: 'Who has access, and their role' },
   { label: 'Backup', icon: 'download', hint: 'Download everything' },
 ];
 
@@ -32,16 +33,29 @@ export function MorePage() {
       <ul className="list card">
         {ITEMS.map((item) => (
           <li key={item.label}>
-            <div className="list-row is-disabled" aria-disabled="true">
-              <span className="list-icon">
-                <Icon name={item.icon} />
-              </span>
-              <span className="list-main">
-                <strong>{item.label}</strong>
-                <span className="muted small">{item.hint}</span>
-              </span>
-              <span className="muted small">Soon</span>
-            </div>
+            {item.to ? (
+              <Link to={item.to} className="list-row">
+                <span className="list-icon">
+                  <Icon name={item.icon} />
+                </span>
+                <span className="list-main">
+                  <strong>{item.label}</strong>
+                  <span className="muted small">{item.hint}</span>
+                </span>
+                <Icon name="chevron" className="muted" />
+              </Link>
+            ) : (
+              <div className="list-row is-disabled" aria-disabled="true">
+                <span className="list-icon">
+                  <Icon name={item.icon} />
+                </span>
+                <span className="list-main">
+                  <strong>{item.label}</strong>
+                  <span className="muted small">{item.hint}</span>
+                </span>
+                <span className="muted small">Soon</span>
+              </div>
+            )}
           </li>
         ))}
       </ul>

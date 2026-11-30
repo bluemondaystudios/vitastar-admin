@@ -31,6 +31,8 @@ const PATHS = {
   droplet: 'M12 2.7 6.3 9.4a8 8 0 1 0 11.4 0z',
   parking: 'M4 3h16v18H4zM9 17V7h4a3 3 0 0 1 0 6H9',
   phone: 'M7 2h10v20H7zM11 18h2',
+  chat: 'M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.2A8 8 0 1 1 21 12z',
+  mail: 'M3 5h18v14H3zM3 6l9 7 9-7',
   briefcase: 'M3 7h18v13H3zM8 7V4h8v3M3 12h18',
   dots: 'M5 12h.01M12 12h.01M19 12h.01',
   upload: 'M12 21V9M7 14l5-5 5 5M5 3h14',

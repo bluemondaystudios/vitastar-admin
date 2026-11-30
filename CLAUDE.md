@@ -73,6 +73,8 @@ React 19, Vite, TypeScript (strict), React Router (**hash router**), `@supabase/
 
 **Brand tokens** (from vitastar.co.za): navy `#0D2364` (main action), navy-deep `#071232` (top bar, sign-in), gold `#C09A67` (accent), gold-light `#EFE6D9`, paper `#FAFAF7`, ink `#1A2238`, line `#E2DED2`. Logo: `src/assets/logo.png` (256px from the website; ask for a higher-resolution one). Icons: `node scripts/make-icons.mjs`.
 
+**Forms:** save errors are shown from the mutation's error state; wrap `mutateAsync` in `attempt()` (src/lib/attempt.ts) so a failed save never becomes an unhandled rejection.
+
 **Gotchas carried over from EDRAM:** jsPDF can't draw the special spaces `Intl` uses in `en-ZA` amounts (use `plainSpaces`); inputs at 16px or more; `inputmode` for amounts and phones. **New here:** Supabase returns the MFA QR code as an unencoded SVG data URL; `safeSvgDataUrl()` re-encodes it.
 
 ## 6. Repo layout
@@ -86,19 +88,21 @@ src/styles/         tokens.css, base.css, app.css
 supabase/migrations 0001_init.sql (schema and rules), 0002_grants.sql (exact rights for `authenticated`; nothing for anon)
 supabase/tests      supabase_stub.sql (fake auth/storage; NEVER run on the real project), db_tests.sql
 scripts/            db-test.sh, make-icons.mjs
-e2e/phase0.cjs      headless walkthrough against a fake Supabase, saves screenshots/
+e2e/phase0.cjs      headless walkthrough of sign-in and MFA against a fake Supabase, saves screenshots/
+e2e/phase1.cjs      patients, medical aid, documents, settings, staff, as doctor and reception (uses e2e/fakeSupabase.cjs)
 ```
 
 ## 7. Setup (developer)
 
 1. **Supabase:** a **Pro** project in the practice's name. Auth: Email on, **sign-ups off**, **MFA (TOTP) enabled**. Site URL is the app's address. Add each staff user under Auth → Users.
-2. **Database:** run `0001_init.sql`, then `0002_grants.sql`, in the SQL editor. Then add staff:
+2. **Database:** run the migrations in order (`0001_init.sql`, `0002_grants.sql`, `0003_patients_and_staff.sql`, …) in the SQL editor. Then add staff:
    ```sql
    insert into public.staff (user_id, display_name, role, is_admin, hpcsa_no) values
      ('<doctor-user-id>', 'Dr A.H. Narotam', 'clinician', true, '<HPCSA no>'),
      ('<developer-user-id>', 'Blue Monday Studios', 'reception', true, null);
    ```
    The developer is **not** a clinician, so it can't read clinical notes. Once the practice is set up, consider removing the developer's admin flag.
+   After that, admins add further staff in the app (More → Staff → Add) using the email of a login created in Supabase.
 3. **GitHub:** Settings → Pages → Source: GitHub Actions; custom domain. Variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
 4. **DNS:** CNAME `records` → `bluemondaystudios.github.io`.
 5. **Lost phone:** in the Supabase dashboard, remove the user's MFA factor (Auth → Users → user → factors) and revoke their sessions. They set up the authenticator again at next sign-in.
@@ -111,8 +115,8 @@ e2e/phase0.cjs      headless walkthrough against a fake Supabase, saves screensh
 
 ## 9. Phases
 
-- **Phase 0 (done):** repo, CI, full schema and rules with 74 database checks, sign-in with MFA, roles, idle sign-out, app shell. ✅ Staff can install the app, sign in with an authenticator code, and see an empty Today screen.
-- **Phase 1:** patient register, medical aid memberships, administrative documents (ID, medical aid card), Settings and Staff screens (admin). ✅ Reception registers a patient with a photo of their medical aid card, and finds them by name, ID or phone in under 5 seconds.
+- **Phase 0 (done):** repo, CI, full schema and rules with database checks (88 after phase 1), sign-in with MFA, roles, idle sign-out, app shell. ✅ Staff can install the app, sign in with an authenticator code, and see an empty Today screen.
+- **Phase 1 (done):** patient register with search (name, file no., ID or phone, any order), SA ID check (fills date of birth and sex), medical aid memberships (add, edit, mark as ended; add a scheme), documents (photo or PDF; photos compressed; reception limited to administrative kinds; opening is logged), Settings (admin edits, others read-only; VAT switch; prefixes lock once used), Staff (admin adds by login email, changes roles, removes access; nobody edits their own access). Migration `0003_patients_and_staff.sql`: `patients.search_text`, `add_staff()`, `staff_list()`, `prefixes_locked()`, prefix lock trigger. ✅ Reception registers a patient with a photo of their medical aid card, and finds them by name, ID or phone in under 5 seconds.
 - **Phase 2:** visits, clinical summary, notes (draft, sign, addenda, ICD-10 search), clinical documents, and the access log screen. ✅ The doctor writes and signs a note, attaches a lab result, and the access log shows who looked.
 - **Phase 3:** billing: the invoice editor (tariff, ICD-10 and NAPPI codes), INVOICE or TAX INVOICE PDF, share, payments, claims tracking, and the outstanding/shortfall view.
 - **Phase 4:** expenses, tax-year reports, the export pack and backup (port from EDRAM; the backup includes clinical data only when run by a clinician).

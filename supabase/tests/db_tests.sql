@@ -31,7 +31,8 @@ insert into auth.users values
   ('00000000-0000-0000-0000-00000000000e', 'nurse@example.com'),
   ('00000000-0000-0000-0000-00000000000c', 'reception@example.com'),
   ('00000000-0000-0000-0000-00000000000f', 'dev@example.com'),
-  ('00000000-0000-0000-0000-0000000000ff', 'stranger@example.com');
+  ('00000000-0000-0000-0000-0000000000ff', 'stranger@example.com'),
+  ('00000000-0000-0000-0000-0000000000aa', 'Sister@Example.com');   -- has a login, not yet staff
 insert into public.staff (user_id, display_name, role, is_admin) values
   ('00000000-0000-0000-0000-00000000000d', 'Dr Test', 'clinician', true),
   ('00000000-0000-0000-0000-00000000000e', 'Nurse Test', 'clinician', false),
@@ -241,6 +242,28 @@ select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
 select pg_temp.ok((select count(*) from audit_log) = 0 and (select count(*) from access_log) = 0, 'reception cannot read the logs');
 select pg_temp.expect_error($q$ select * from counters $q$, 'permission denied');
 
+-- ===== Phase 1: search, staff management, prefix locks =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) from patients where search_text like '%thandi%' and search_text like '%0820000001%') = 1,
+                  'search finds a patient by first name and phone digits');
+select pg_temp.ok((select count(*) from patients where search_text like '%vs-00002%') = 1, 'search finds a patient by file number');
+update patients set alt_phone = '+27 83 555 1234' where id = 'a0000000-0000-0000-0000-000000000002';
+select pg_temp.ok((select count(*) from patients where search_text like '%083555%') = 1, 'a number saved as +27 83 ... is found by 083 ...');
+select pg_temp.expect_error($q$ select add_staff('sister@example.com', 'Sr Dube', 'clinician') $q$, 'only an admin');
+select pg_temp.ok((select bool_and(email is null) from staff_list()), 'non-admins see the staff list without emails');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.expect_error($q$ select add_staff('nobody@example.com', 'Nobody', 'reception') $q$, 'no login');
+select pg_temp.expect_error($q$ select add_staff('sister@example.com', '  ', 'clinician') $q$, 'name');
+select pg_temp.ok((select role = 'clinician' from add_staff(' SISTER@example.com ', 'Sr Dube', 'clinician')), 'admin adds staff by login email (any case)');
+select pg_temp.expect_error($q$ select add_staff('sister@example.com', 'Sr Dube', 'clinician') $q$, 'already on the staff list');
+select pg_temp.ok((select count(*) filter (where email is not null) = 5 and count(*) filter (where is_me) = 1 from staff_list()),
+                  'admins see emails; the list marks who you are');
+select pg_temp.ok((select file_prefix_locked and invoice_prefix_locked from prefixes_locked()), 'prefixes report as locked once used');
+select pg_temp.expect_error($q$ update practice_settings set file_prefix = 'VIT-' $q$, 'file number prefix is locked');
+select pg_temp.expect_error($q$ update practice_settings set invoice_prefix = 'VS-INV-' $q$, 'invoice prefix is locked');
+update practice_settings set practice_no = '0123456';
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';
@@ -256,6 +279,7 @@ select pg_temp.ok((select count(*) from patients) + (select count(*) from invoic
                   + (select count(*) from practice_settings) + (select count(*) from audit_log) + (select count(*) from access_log) = 0,
                   'stranger sees no rows anywhere');
 select pg_temp.ok(not exists (select 1 from whoami()), 'whoami tells a stranger nothing');
+select pg_temp.ok(not exists (select 1 from staff_list()) and not exists (select 1 from prefixes_locked()), 'staff list and prefix locks tell a stranger nothing');
 select pg_temp.expect_error($q$ insert into patients (first_name, last_name) values ('x', 'y') $q$, 'row-level security');
 select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000002') $q$, 'Not allowed');
 select pg_temp.expect_error($q$ select patient_documents('a0000000-0000-0000-0000-000000000001') $q$, 'Not allowed');

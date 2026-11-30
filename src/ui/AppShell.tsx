@@ -15,9 +15,9 @@ const TABS: [Tab, Tab, Tab, Tab] = [
   { to: '/more', label: 'More', icon: 'more' },
 ];
 
-// Quick actions arrive with their phases; until then they show as "coming soon".
+// Quick actions without a screen yet show as "coming soon".
 const QUICK_ACTIONS: { label: string; hint: string; icon: IconName; to?: string }[] = [
-  { label: 'New patient', hint: 'Register someone at reception', icon: 'person' },
+  { label: 'New patient', hint: 'Register someone at reception', icon: 'person', to: '/patients/new' },
   { label: 'Book appointment', hint: 'Phone, WhatsApp or walk-in', icon: 'clock' },
   { label: 'New invoice', hint: 'Bill a visit, cash or medical aid', icon: 'invoice' },
   { label: 'Log expense', hint: 'Snap the slip', icon: 'camera' },
