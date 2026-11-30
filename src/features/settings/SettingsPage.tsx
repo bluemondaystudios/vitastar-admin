@@ -41,6 +41,7 @@ const schema = z
     invoice_footer: text(200),
     financial_year_start_month: z.string().transform(Number),
     idle_sign_out_minutes: whole('Between 5 and 240 minutes', 5, 240),
+    require_mfa: z.boolean(),
     diary_start: z.string().regex(/^\d{2}:\d{2}/, 'Choose the opening time'),
     diary_end: z.string().regex(/^\d{2}:\d{2}/, 'Choose the closing time'),
     slot_minutes: z.string().transform(Number),
@@ -75,6 +76,7 @@ export function SettingsPage() {
       file_prefix: s.file_prefix, invoice_prefix: s.invoice_prefix, payment_terms_days: String(s.payment_terms_days),
       invoice_footer: t(s.invoice_footer), financial_year_start_month: String(s.financial_year_start_month),
       idle_sign_out_minutes: String(s.idle_sign_out_minutes),
+      require_mfa: !!s.require_mfa,
       diary_start: (s.diary_start ?? '08:00').slice(0, 5), diary_end: (s.diary_end ?? '17:00').slice(0, 5), slot_minutes: String(s.slot_minutes ?? 15),
     });
   }, [q.data, reset]);
@@ -171,6 +173,12 @@ export function SettingsPage() {
 
       <fieldset className="fieldset card" disabled={!canEdit}>
         <legend>Security</legend>
+        <label className="check"><input type="checkbox" {...register('require_mfa')} /> Require a code from an authenticator app at sign-in</label>
+        <p className="muted small">
+          {watch('require_mfa')
+            ? 'On: after their password, everyone types a 6-digit code from an app like Google Authenticator. Each person links the app the next time they sign in.'
+            : 'Off: email and password only. Recommended on once real patient records are in, because it stops anyone who learns a password from getting in.'}
+        </p>
         <Field id="s-idle" label="Sign out after this many idle minutes" error={e.idle_sign_out_minutes?.message} hint="Protects shared computers at reception">
           <input id="s-idle" className="input" inputMode="numeric" {...register('idle_sign_out_minutes')} />
         </Field>

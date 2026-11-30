@@ -39,9 +39,12 @@ insert into public.staff (user_id, display_name, role, is_admin) values
   ('00000000-0000-0000-0000-00000000000c', 'Reception Test', 'reception', false),
   ('00000000-0000-0000-0000-00000000000f', 'Developer', 'reception', true);
 
+-- These tests start with the authenticator step required (the setting is off by default; see below)
+update public.practice_settings set require_mfa = true;
+
 set role authenticated;
 
--- ===== Second sign-in step (MFA) is required =====
+-- ===== Second sign-in step (MFA) is required, when the practice turns it on =====
 select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c', 'aal1');
 select pg_temp.ok((select role = 'reception' and not mfa_ok from whoami()), 'whoami works before MFA and says MFA is still needed');
 select pg_temp.ok((select count(*) from practice_settings) = 0, 'staff see nothing until they pass MFA');
@@ -345,6 +348,26 @@ delete from appointments where id = '40000000-0000-0000-0000-000000000002';
 select pg_temp.ok(not exists (select 1 from appointments where id = '40000000-0000-0000-0000-000000000002'), 'a future booking made by mistake can be deleted');
 select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
 select pg_temp.expect_error($q$ update practice_settings set diary_end = '07:00' $q$, 'diary_hours');
+
+-- ===== The authenticator step is a setting =====
+reset role;
+update public.practice_settings set require_mfa = false;
+set role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c', 'aal1');
+select pg_temp.ok((select mfa_ok from whoami()) and (select count(*) from patients) > 0, 'with the setting off, staff get in without the authenticator step');
+do $$ declare n int; begin
+  update practice_settings set require_mfa = true;
+  get diagnostics n = row_count;
+  perform pg_temp.ok(n = 0, 'reception cannot turn the authenticator setting on or off');
+end $$;
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff', 'aal1');
+select pg_temp.ok((select count(*) from patients) = 0, 'with the setting off, a stranger still sees nothing');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f', 'aal1');
+update practice_settings set require_mfa = true;
+select pg_temp.ok((select count(*) from patients) = 0 and not (select mfa_ok from whoami()), 'an admin turns it back on, and the step is required again at once');
+reset role;
+update public.practice_settings set require_mfa = true;
+set role authenticated;
 
 -- ===== Deactivated staff lose access =====
 reset role;

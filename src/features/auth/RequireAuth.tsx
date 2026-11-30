@@ -21,6 +21,17 @@ function Splash() {
   );
 }
 
+/** The sign-in level in the session token: 'aal2' after the authenticator step, else 'aal1'. */
+function sessionLevel(token: string | undefined): string {
+  if (!token) return 'none';
+  try {
+    const payload = JSON.parse(atob(token.split('.')[1]!.replace(/-/g, '+').replace(/_/g, '/'))) as { aal?: string };
+    return payload.aal ?? 'aal1';
+  } catch {
+    return 'aal1';
+  }
+}
+
 type MfaState = { step: 'done' } | { step: 'challenge'; factorId: string } | { step: 'enrol' };
 
 function IdleGuard({ minutes, children }: { minutes: number; children: ReactNode }) {
@@ -34,13 +45,16 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   const queryClient = useQueryClient();
   const userId = session?.user.id;
-  // The session's token changes when the second step succeeds, which re-runs these checks.
-  const token = session?.access_token;
+  // Re-check only when the sign-in level changes (after the second step), not on every token refresh:
+  // the browser refreshes the token when you come back from the authenticator app, and re-checking then
+  // used to restart the authenticator setup with a new QR code.
+  const level = sessionLevel(session?.access_token);
 
   const mfa = useQuery({
-    queryKey: ['mfa', userId, token],
+    queryKey: ['mfa', userId, level],
     enabled: !!userId,
     staleTime: Infinity,
+    refetchOnWindowFocus: false,
     queryFn: async (): Promise<MfaState> => {
       const auth = requireSupabase().auth;
       const { data: level, error } = await auth.mfa.getAuthenticatorAssuranceLevel();
@@ -54,9 +68,10 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   });
 
   const staff = useQuery({
-    queryKey: ['whoami', userId, token],
+    queryKey: ['whoami', userId, level],
     enabled: !!userId,
     staleTime: Infinity,
+    refetchOnWindowFocus: false,
     queryFn: async (): Promise<StaffProfile | null> => {
       const { data, error } = await requireSupabase().rpc('whoami');
       if (error) throw error;
@@ -66,7 +81,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 
   const settings = useQuery({
     queryKey: ['idle-minutes', userId],
-    enabled: mfa.data?.step === 'done' && !!staff.data,
+    enabled: !!staff.data?.mfa_ok,
     queryFn: async () => {
       const { data, error } = await requireSupabase().from('practice_settings').select('idle_sign_out_minutes').single();
       if (error) throw error;
@@ -109,6 +124,15 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   }
 
   const refresh = () => void queryClient.invalidateQueries({ queryKey: ['mfa'] });
+  // The database says whether this session is good enough: either the practice doesn't require the
+  // authenticator step (Settings), or it was done. Only otherwise ask for it.
+  if (staff.data.mfa_ok) {
+    return (
+      <StaffContext.Provider value={staff.data}>
+        <IdleGuard minutes={idleMinutes(settings.data)}>{children}</IdleGuard>
+      </StaffContext.Provider>
+    );
+  }
   if (mfa.data.step === 'enrol') return <MfaEnrol onDone={refresh} />;
   if (mfa.data.step === 'challenge') return <MfaChallenge factorId={mfa.data.factorId} onDone={refresh} />;
 

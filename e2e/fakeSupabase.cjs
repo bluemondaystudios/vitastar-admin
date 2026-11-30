@@ -23,7 +23,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       address: 'K90 Centre, Suite N5B, Cnr North Rand & Rondebult Rd, Jansen Park, Boksburg, 1459', phone: '010 500 0323', alt_phone: '081 027 2523',
       email: 'info@vitastar.co.za', bank_name: null, account_name: null, account_no: null, branch_code: null, account_type: null,
       vat_registered: false, vat_no: null, vat_rate_bp: 1500, file_prefix: 'VS-', invoice_prefix: 'INV-', payment_terms_days: 30,
-      invoice_footer: 'Thank you for choosing Vitastar Medical Centre.', financial_year_start_month: 3, idle_sign_out_minutes: 15, diary_start: '08:00:00', diary_end: '17:00:00', slot_minutes: 15, last_backup_at: null, updated_at: ts,
+      invoice_footer: 'Thank you for choosing Vitastar Medical Centre.', financial_year_start_month: 3, idle_sign_out_minutes: 15, require_mfa: true, diary_start: '08:00:00', diary_end: '17:00:00', slot_minutes: 15, last_backup_at: null, updated_at: ts,
     }],
     schemes: ['Affinity Health', 'Bestmed', 'Bonitas', 'Discovery Health', 'Kaelo', 'Sizwe Hosmed'].map((name) => ({ id: uuid(), name, active: true })),
     patients: [],
@@ -318,7 +318,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       db.clinical_notes = db.clinical_notes.filter((x) => x !== n);
       return null;
     },
-    whoami: () => [{ display_name: me.display_name, role: me.role, is_admin: me.is_admin, mfa_ok: true }],
+    whoami: () => [{ display_name: me.display_name, role: me.role, is_admin: me.is_admin, mfa_ok: verified || !db.practice_settings[0].require_mfa }],
     prefixes_locked: () => [{ file_prefix_locked: fileCounter > 0, invoice_prefix_locked: false }],
     staff_list: () => db.staff.map((s) => ({ ...s, email: me.is_admin ? s.email : null, is_me: s.user_id === me.id })),
     add_staff: ({ p_email, p_display_name, p_role, p_is_admin, p_hpcsa_no }) => {
