@@ -3,9 +3,10 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { AccessLogEntry, BillingItem, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
+import type { AccessLogEntry, BillingItem, Expense, Claim, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, InvoiceBalance, InvoiceLine, InvoiceWithDetails, Membership, Patient, PatientDocument, Payment, PracticeSettings, Scheme, StaffMember } from './types';
 import type { Icd10Code } from './icd10';
 import { batches, type MitRow } from './mit';
+import { receiptPath } from './receipts';
 import type { StaffRole } from './roles';
 
 const PATIENT_COLUMNS =
@@ -694,4 +695,96 @@ export async function importIcd10(rows: MitRow[], source: string, onProgress?: (
     onProgress?.(done, rows.length);
   }
   return done;
+}
+
+// ---------------------------------------------------------------------------
+// Expenses (receipt photos in the private 'receipts' bucket: {yyyy}/{mm}/{expense_id}.jpg)
+// ---------------------------------------------------------------------------
+
+export function useExpenses() {
+  return useQuery({
+    queryKey: ['expenses'],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('expenses').select('*').is('deleted_at', null)
+        .order('spent_on', { ascending: false }).order('created_at', { ascending: false }).limit(1000);
+      if (error) throw error;
+      return data as Expense[];
+    },
+  });
+}
+
+export function useExpense(id: string | undefined) {
+  return useQuery({
+    queryKey: ['expenses', 'one', id],
+    enabled: !!id,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('expenses').select('*').eq('id', id!).single();
+      if (error) throw error;
+      return data as Expense;
+    },
+  });
+}
+
+export type ExpenseInput = Pick<Expense, 'spent_on' | 'amount_cents' | 'vat_cents' | 'category' | 'supplier' | 'description' | 'payment_method'>;
+
+/** Uploads the photo (if any) first, then saves the expense. New expenses get their id on the device. */
+export function useSaveExpense() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, values, photo, existingPath }: { id?: string; values: ExpenseInput; photo: Blob | null; existingPath?: string | null }) => {
+      const sb = requireSupabase();
+      const expenseId = id ?? crypto.randomUUID();
+      let receipt_path = existingPath ?? null;
+      if (photo) {
+        receipt_path = receiptPath(expenseId, values.spent_on);
+        const up = await sb.storage.from('receipts').upload(receipt_path, photo, { contentType: 'image/jpeg', upsert: true });
+        if (up.error) throw up.error;
+      }
+      const row = { ...values, receipt_path };
+      const q = id ? sb.from('expenses').update(row).eq('id', id) : sb.from('expenses').insert({ id: expenseId, ...row });
+      const { error } = await q;
+      if (error) throw error;
+      return expenseId;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['expenses'] }),
+  });
+}
+
+/** Expenses are never deleted: they're marked as deleted and leave the lists and reports. */
+export function useSoftDeleteExpense() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await requireSupabase().from('expenses').update({ deleted_at: new Date().toISOString() }).eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['expenses'] }),
+  });
+}
+
+export function useReceiptUrl(path: string | null | undefined) {
+  return useQuery({
+    queryKey: ['receipt-url', path],
+    enabled: !!path,
+    staleTime: 50 * 60_000,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().storage.from('receipts').createSignedUrl(path!, 3600);
+      if (error) {
+        if (/not found/i.test(error.message)) return null;
+        throw error;
+      }
+      return data.signedUrl;
+    },
+  });
+}
+
+export function useExpensesSince(fromIso: string) {
+  return useQuery({
+    queryKey: ['expenses', 'since', fromIso],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('expenses').select('amount_cents').is('deleted_at', null).gte('spent_on', fromIso);
+      if (error) throw error;
+      return (data as { amount_cents: number }[]).reduce((s, e) => s + Number(e.amount_cents), 0);
+    },
+  });
 }

@@ -8,6 +8,9 @@ import { lazy, Suspense } from 'react';
 import { BillingPage } from './features/billing/BillingPage';
 import { InvoiceEditorPage } from './features/billing/InvoiceEditorPage';
 import { PriceListPage } from './features/settings/PriceListPage';
+import { ExpenseDetail, ExpensesPage, LogExpensePage } from './features/expenses/ExpensePages';
+import { ReportsPage } from './features/reports/ReportsPage';
+import { BackupPage } from './features/backup/BackupPage';
 
 // The PDF library is large, so the invoice screen (which builds PDFs) loads on first use.
 const InvoiceDetailPage = lazy(() => import('./features/billing/InvoiceDetailPage'));
@@ -53,6 +56,11 @@ export const router = createHashRouter([
         ),
       },
       { path: 'settings/prices', element: <PriceListPage /> },
+      { path: 'expenses', element: <ExpensesPage /> },
+      { path: 'expenses/new', element: <LogExpensePage /> },
+      { path: 'expenses/:id', element: <ExpenseDetail /> },
+      { path: 'reports', element: <ReportsPage /> },
+      { path: 'backup', element: <BackupPage /> },
       { path: 'more', element: <MorePage /> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],

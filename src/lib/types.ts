@@ -264,3 +264,18 @@ export interface BillingItem {
   active: boolean;
   position: number;
 }
+
+export interface Expense {
+  id: string;
+  spent_on: string;
+  amount_cents: number;
+  vat_cents: number;
+  category: import('./expenseCategories').ExpenseCategory;
+  supplier: string | null;
+  description: string | null;
+  payment_method: PaymentMethod;
+  receipt_path: string | null;
+  deleted_at: string | null;
+  created_at: string;
+  updated_at: string;
+}

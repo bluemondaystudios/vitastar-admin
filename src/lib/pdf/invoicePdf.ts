@@ -15,6 +15,8 @@ export interface InvoicePdfInput {
   logoDataUrl?: string;
   /** Compress the PDF streams (default true). Tests turn it off to read the text. */
   compress?: boolean;
+  /** Leave out the ICD-10 column: the accountant's copy in the tax-year pack carries no diagnoses (POPIA). */
+  hideDiagnoses?: boolean;
 }
 
 type RGB = [number, number, number];
@@ -93,7 +95,7 @@ export function invoiceTotals(invoice: InvoiceWithDetails) {
   return { subtotalCents: Number(invoice.subtotal_cents), vatCents: Number(invoice.vat_cents), totalCents, paidCents, balanceCents, paidOn: fullyPaid && last ? last.paid_on : null };
 }
 
-export function buildInvoicePdf({ invoice, logoDataUrl, compress = true }: InvoicePdfInput): jsPDF {
+export function buildInvoicePdf({ invoice, logoDataUrl, compress = true, hideDiagnoses = false }: InvoicePdfInput): jsPDF {
   if (invoice.status === 'draft' || !invoice.number || !invoice.issue_date) throw new Error('Only issued or void invoices have a PDF');
   const seller = invoice.seller_snapshot;
   const patient = invoice.patient_snapshot;
@@ -149,29 +151,28 @@ export function buildInvoicePdf({ invoice, logoDataUrl, compress = true }: Invoi
 
   // ---------- Lines ----------
   const lines = [...invoice.invoice_lines].sort((a, b) => a.position - b.position);
+  const cols: { head: string; cell: (l: (typeof lines)[number]) => string; style: Record<string, unknown> }[] = [
+    { head: 'Date', cell: (l) => (l.service_date ? formatDate(l.service_date) : ''), style: { cellWidth: 21 } },
+    { head: 'Code', cell: (l) => [l.tariff_code, l.nappi_code ? `NAPPI ${l.nappi_code}` : null].filter(Boolean).join('\n'), style: { cellWidth: 18 } },
+    { head: 'Description', cell: (l) => plainSpaces(l.description), style: { cellWidth: 'auto' } },
+    ...(hideDiagnoses ? [] : [{ head: 'ICD-10', cell: (l: (typeof lines)[number]) => l.icd10_codes.join(', '), style: { cellWidth: 22 } }]),
+    { head: 'Qty', cell: (l) => formatQuantity(Number(l.quantity)), style: { cellWidth: 10, halign: 'right' } },
+    { head: tax ? 'Unit (excl.)' : 'Unit price', cell: (l) => money(Number(l.unit_price_cents)), style: { cellWidth: 23, halign: 'right' } },
+    { head: 'Amount', cell: (l) => money(Number(l.amount_cents)), style: { cellWidth: 24, halign: 'right' } },
+  ];
+  const firstNumeric = cols.findIndex((c) => c.head === 'Qty');
   autoTable(doc, {
     startY: y,
     margin: { left: M, right: M },
-    head: [['Date', 'Code', 'Description', 'ICD-10', 'Qty', tax ? 'Unit (excl.)' : 'Unit price', 'Amount']],
-    body: lines.map((l) => [
-      l.service_date ? formatDate(l.service_date) : '',
-      [l.tariff_code, l.nappi_code ? `NAPPI ${l.nappi_code}` : null].filter(Boolean).join('\n'),
-      plainSpaces(l.description),
-      l.icd10_codes.join(', '),
-      formatQuantity(Number(l.quantity)),
-      money(Number(l.unit_price_cents)),
-      money(Number(l.amount_cents)),
-    ]),
+    head: [cols.map((c) => c.head)],
+    body: lines.map((l) => cols.map((c) => c.cell(l))),
     theme: 'plain',
     styles: { font: 'helvetica', fontSize: 8.5, cellPadding: { top: 2.2, bottom: 2.2, left: 1.8, right: 1.8 }, textColor: INK, valign: 'top' },
     headStyles: { fillColor: NAVY, textColor: [255, 255, 255], fontStyle: 'bold' },
     bodyStyles: { lineColor: LINE, lineWidth: { bottom: 0.2 } },
-    columnStyles: {
-      0: { cellWidth: 21 }, 1: { cellWidth: 18 }, 2: { cellWidth: 'auto' }, 3: { cellWidth: 22 },
-      4: { cellWidth: 10, halign: 'right' }, 5: { cellWidth: 23, halign: 'right' }, 6: { cellWidth: 24, halign: 'right' },
-    },
+    columnStyles: Object.fromEntries(cols.map((c, i) => [i, c.style])),
     didParseCell: (data) => {
-      if (data.section === 'head' && data.column.index >= 4) data.cell.styles.halign = 'right';
+      if (data.section === 'head' && data.column.index >= firstNumeric) data.cell.styles.halign = 'right';
     },
   });
   y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 6;

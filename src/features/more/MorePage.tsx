@@ -11,9 +11,9 @@ const ITEMS: { label: string; icon: IconName; hint: string; to?: string; adminOn
   { label: 'Price list', icon: 'invoice', hint: 'Usual fees with tariff codes', to: '/settings/prices' },
   { label: 'Staff', icon: 'shield', hint: 'Who has access, and their role', to: '/staff' },
   { label: 'Access log', icon: 'clock', hint: 'Who opened clinical information (admins)', to: '/access-log', adminOnly: true },
-  { label: 'Expenses', icon: 'receipt', hint: 'Practice costs with receipt photos' },
-  { label: 'Reports and export', icon: 'chart', hint: 'Tax-year totals and the pack for SARS' },
-  { label: 'Backup', icon: 'download', hint: 'Download everything' },
+  { label: 'Expenses', icon: 'receipt', hint: 'Practice costs with receipt photos', to: '/expenses' },
+  { label: 'Reports and export', icon: 'chart', hint: 'Tax-year totals and the pack for SARS', to: '/reports' },
+  { label: 'Backup', icon: 'download', hint: 'Download everything (admins)', to: '/backup', adminOnly: true },
 ];
 
 export function MorePage() {

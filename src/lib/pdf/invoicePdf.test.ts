@@ -35,6 +35,12 @@ describe('buildInvoicePdf', () => {
     const v = text(sampleInvoice({ status: 'void', void_reason: 'Wrong patient', voided_at: '2026-11-27T10:00:00Z' }));
     expect(v).toContain('VOID: Wrong patient');
   });
+  it("leaves out the ICD-10 codes on the accountant's copy", () => {
+    const t = buildInvoicePdf({ invoice: sampleInvoice(), compress: false, hideDiagnoses: true }).output();
+    expect(t).not.toContain('ICD-10');
+    expect(t).not.toContain('(I10)');
+    expect(t).toContain('GP consultation');
+  });
   it('refuses drafts', () => {
     expect(() => buildInvoicePdf({ invoice: sampleInvoice({ status: 'draft', number: null, issue_date: null }) })).toThrow();
   });

@@ -39,6 +39,9 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     claims: [],
     billing_items: [],
     icd10_codes: [],
+    expenses: [],
+    appointments: [],
+    audit_log: [],
     staff: Object.values(people).map((p) => ({ user_id: p.id, display_name: p.display_name, role: p.role, is_admin: p.is_admin, hpcsa_no: null, active: true, email: p.email })),
   };
   const logins = { 'sister@example.com': uuid() }; // a login that exists but isn't staff yet
@@ -59,6 +62,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     invoice_lines: () => ({ id: uuid(), position: 0, service_date: null, tariff_code: null, icd10_codes: [], nappi_code: null, quantity: 1 }),
     payments: () => ({ id: uuid(), payer: 'patient', claim_id: null, paid_on: today, method: 'eft', reference: null, notes: null, created_at: now() }),
     claims: () => ({ id: uuid(), submitted_on: today, status: 'submitted', scheme_reference: null, rejection_reason: null, notes: null, created_at: now(), updated_at: now() }),
+    expenses: () => ({ id: uuid(), vat_cents: 0, supplier: null, description: null, payment_method: 'card', receipt_path: null, deleted_at: null, created_at: now(), updated_at: now() }),
     billing_items: () => ({ id: uuid(), tariff_code: null, nappi_code: null, active: true, position: 0, created_at: now(), updated_at: now() }),
     encounters: () => ({ id: uuid(), seen_at: now(), kind: 'in_person', reason: null, clinician_id: null, created_at: now(), updated_at: now() }),
   };
@@ -99,6 +103,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
           case 'eq': return String(x) === val;
           case 'is': return val === 'null' ? x == null : String(x) === val;
           case 'gte': return String(x) >= val;
+          case 'lte': return String(x) <= val;
+          case 'neq': return String(x) !== val;
           case 'in': return val.replace(/^\(|\)$/g, '').split(',').map((v) => v.replace(/^"|"$/g, '')).includes(String(x));
           case 'lt': return String(x) < val;
           case 'ilike': {
@@ -223,6 +229,22 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       Object.assign(inv, { status: 'void', void_reason: p_reason.trim(), voided_at: now() });
       return { ...inv };
     },
+    backup_restricted_data: () => {
+      if (!me.is_admin) throw new DbError('Not allowed: only an admin can make a backup');
+      const clin = me.role === 'clinician';
+      if (clin) log(null, 'export_clinical', 'Backup with clinical records');
+      return {
+        includes_clinical: clin,
+        documents: db.documents.filter((d) => clin || !isClinicalKind(d.kind)),
+        patient_clinical: clin ? db.patient_clinical : null,
+        clinical_notes: clin ? db.clinical_notes.filter((n) => n.signed_at) : null,
+      };
+    },
+    record_backup: () => {
+      if (!me.is_admin) throw new DbError('Not allowed: only an admin can make a backup');
+      settings().last_backup_at = now();
+      return settings().last_backup_at;
+    },
     invoice_code_problems: ({ p_invoice_id }) => codeProblems(invOf(p_invoice_id)),
     visit_billing_codes: ({ p_encounter_id }) => [...new Set(db.clinical_notes.filter((n) => n.encounter_id === p_encounter_id && n.signed_at).flatMap((n) => n.icd10_codes))].sort(),
     import_icd10_codes: ({ p_rows, p_replace, p_source }) => {
@@ -343,10 +365,16 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         if (!obj) return json(404, { message: 'Object not found' });
         return { status: 200, body: obj.bytes, contentType: obj.contentType };
       }
+      const dl = /^\/storage\/v1\/object\/(?:authenticated\/)?(?!sign\/)([^/]+)\/(.+)$/.exec(path);
+      if (method === 'GET' && dl) {
+        const obj = storage.get(`${dl[1]}/${decodeURIComponent(dl[2])}`);
+        if (!obj) return json(400, { statusCode: '404', error: 'not_found', message: 'Object not found' });
+        return { status: 200, body: obj.bytes, contentType: obj.contentType };
+      }
       const upload = /^\/storage\/v1\/object\/([^/]+)\/(.+)$/.exec(path);
       if ((method === 'POST' || method === 'PUT') && upload) {
         const key = `${upload[1]}/${decodeURIComponent(upload[2])}`;
-        if (storage.has(key)) return json(400, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
+        if (storage.has(key) && headers['x-upsert'] !== 'true') return json(400, { statusCode: '409', error: 'Duplicate', message: 'The resource already exists' });
         if (upload[1] === 'patient-files' && !db.documents.some((d) => d.storage_path === key.slice('patient-files/'.length))) {
           return json(400, { statusCode: '403', error: 'Unauthorized', message: 'new row violates row-level security policy' });
         }
@@ -408,7 +436,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         let rows = tableRows().filter((r) => filters.every((f) => f(r)));
         rows = applyOrder(rows, u.searchParams.get('order'));
         const limit = u.searchParams.get('limit');
-        rows = rows.slice(0, limit ? Number(limit) : undefined);
+        const offset = Number(u.searchParams.get('offset') ?? 0);
+        rows = rows.slice(offset, limit ? offset + Number(limit) : undefined);
         return finish(rows, select);
       }
       if (method === 'POST') {

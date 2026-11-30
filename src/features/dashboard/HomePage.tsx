@@ -4,13 +4,15 @@ import { EmptyState } from '../../ui/EmptyState';
 import { Icon } from '../../ui/Icon';
 import { formatDate, localDayBounds, todayISO } from '../../lib/dates';
 import { greeting, greetingName } from '../../lib/greeting';
-import { usePatientSearch, useTodaysEncounters } from '../../lib/api';
+import { usePatientSearch, useSettings, useTodaysEncounters } from '../../lib/api';
+import { backupDue, daysSinceBackup } from '../../lib/backupReminder';
 import { ageSex, patientName } from '../../lib/patientDisplay';
 
 export function HomePage() {
   const staff = useStaff();
   const first = greetingName(staff?.display_name ?? '');
   const recent = usePatientSearch('', { limit: 5 });
+  const settings = useSettings();
   const day = localDayBounds();
   const visits = useTodaysEncounters(day.start, day.end);
   const today = todayISO();
@@ -25,7 +27,17 @@ export function HomePage() {
         <p className="muted">{formatDate(today)}</p>
       </div>
 
-      <div className="row-2">
+      {staff?.is_admin && settings.data && backupDue(settings.data.last_backup_at) ? (
+        <Link to="/backup" className="alert alert-warn backup-banner">
+          <Icon name="download" size={18} />
+          <span>
+            {settings.data.last_backup_at ? `Last backup was ${daysSinceBackup(settings.data.last_backup_at)} days ago.` : 'No backup made yet.'} Make one now:
+            it's the practice's own copy of every record.
+          </span>
+        </Link>
+      ) : null}
+
+      <div className="row-2 home-actions">
         <Link to="/patients" className="btn btn-secondary"><Icon name="users" /> Find patient</Link>
         <Link to="/patients/new" className="btn btn-primary"><Icon name="plus" /> New patient</Link>
       </div>

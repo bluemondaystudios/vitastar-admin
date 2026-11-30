@@ -304,6 +304,28 @@ select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
 select pg_temp.ok((select number = 'INV-0003' from issue_invoice('10000000-0000-0000-0000-000000000004')),
                   'valid codes (a non-primary code may come second): issued as INV-0003, no gaps from the refusals');
 
+-- ===== Phase 4: backups =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.expect_error($q$ select backup_restricted_data() $q$, 'only an admin');
+select pg_temp.expect_error($q$ select record_backup() $q$, 'only an admin');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.ok((select (r ->> 'includes_clinical')::boolean = false and jsonb_array_length(r -> 'documents') = 1
+                          and r -> 'clinical_notes' = 'null'::jsonb and r -> 'patient_clinical' = 'null'::jsonb
+                   from (select backup_restricted_data() r) x),
+                  'a non-clinical admin''s backup has only administrative documents, no clinical records');
+select pg_temp.ok(not exists (select 1 from access_log where action = 'export_clinical'), 'nothing clinical exported, nothing logged');
+select record_backup();
+select pg_temp.ok((select last_backup_at is not null from practice_settings), 'backup date recorded');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok((select (r ->> 'includes_clinical')::boolean and jsonb_array_length(r -> 'documents') = 2
+                          and jsonb_array_length(r -> 'clinical_notes') = 2 and jsonb_array_length(r -> 'patient_clinical') = 1
+                   from (select backup_restricted_data() r) x),
+                  'the doctor''s backup includes signed notes, the clinical summary and every document');
+select pg_temp.ok(exists (select 1 from access_log where action = 'export_clinical' and patient_id is null and detail like 'Backup with clinical records of 1 patients'),
+                  'a backup with clinical records is logged');
+
 -- ===== Deactivated staff lose access =====
 reset role;
 update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';
