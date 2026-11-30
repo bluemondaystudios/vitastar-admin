@@ -89,6 +89,7 @@ export interface PracticeSettings {
   financial_year_start_month: number;
   idle_sign_out_minutes: number;
   last_backup_at: string | null;
+  require_mfa?: boolean;
   diary_start?: string;
   diary_end?: string;
   slot_minutes?: number;

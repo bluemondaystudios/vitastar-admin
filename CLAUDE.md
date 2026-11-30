@@ -44,7 +44,7 @@ The practice currently uses **Sage** and planned to move to **QuickBooks**. Vita
 | Backend | **Supabase free plan for now** (project `qlvpqgqogldnaminjbtu`), moving to **Pro** once the practice is satisfied (developer's decision) | While on free: no restorable backups, so the in-app **Backup** (download everything, as in EDRAM) is the practice's only copy; the project pauses after about a week of inactivity; storage is about 1 GB. Pro adds daily backups and no pausing (about US$25/month; check current pricing) |
 | Region | Closest Supabase region on offer. If outside South Africa, it's a cross-border transfer of health information (POPIA s72); Supabase's DPA covers it. Tell the practice **[CONFIRM]** | |
 | Users | Staff allowlist (`staff`) with a **role** (`clinician` or `reception`) and an **admin** flag. Sign-ups off | Reception never sees clinical information |
-| Sign-in | Email + password, then an **authenticator app code (TOTP MFA) for everyone**. The database refuses everything without it (`aal2`) | Health data |
+| Sign-in | Email + password. The **authenticator app code (TOTP MFA) is a setting** (`practice_settings.require_mfa`, Settings → Security), **off for now** (developer's decision, migration `0007_mfa_switch.sql`). When on, the database refuses everything without the second step (`aal2`), via `mfa_ok()` | Health data: turn it on once real patient records are in |
 | Idle sign-out | After `idle_sign_out_minutes` (default 15) without activity | Shared reception PCs |
 | Connectivity | Online-only for data; the app shell opens offline. Expense capture may work offline later (as EDRAM) | Health data shouldn't sit in a browser's offline store |
 | Numbers | Patient files `VS-00001`; invoices `INV-0001` **[CONFIRM prefixes]**. Payment terms 30 days | |
@@ -53,7 +53,7 @@ The practice currently uses **Sage** and planned to move to **QuickBooks**. Vita
 
 Same as EDRAM: a React + Vite + TypeScript PWA on GitHub Pages; Supabase for Auth, Postgres and Storage. **Business rules live in the database** (`supabase/migrations/0001_init.sql`), not only in the UI:
 
-- **Access:** `is_staff()`, `is_clinician()` and `is_admin()` all require an active staff row **and** `aal2`. `whoami()` works before MFA, so the app can tell someone they aren't set up yet.
+- **Access:** `is_staff()`, `is_clinician()` and `is_admin()` all require an active staff row **and** `mfa_ok()` (`aal2`, or the practice has `require_mfa` off). `whoami()` works before MFA, so the app can tell someone they aren't set up yet.
 - **No self-escalation:** nobody can change their own role, admin flag or active state (`guard_staff`). An admin therefore can't make themselves a clinician to read notes.
 - **Clinical information** (`patient_clinical`, `clinical_notes`, `documents`) has **no table grants**. It's read and written only through security-definer functions, which check the role and **log each access** in `access_log`:
   - `patient_clinical_record(patient_id)` → `{summary, notes}`; others' unsigned drafts stay private
@@ -77,7 +77,7 @@ React 19, Vite, TypeScript (strict), React Router (**hash router**), `@supabase/
 
 **Forms:** save errors are shown from the mutation's error state; wrap `mutateAsync` in `attempt()` (src/lib/attempt.ts) so a failed save never becomes an unhandled rejection.
 
-**Gotchas carried over from EDRAM:** jsPDF can't draw the special spaces `Intl` uses in `en-ZA` amounts (use `plainSpaces`); inputs at 16px or more; `inputmode` for amounts and phones. **New here:** Supabase returns the MFA QR code as an unencoded SVG data URL; `safeSvgDataUrl()` re-encodes it.
+**Gotchas carried over from EDRAM:** jsPDF can't draw the special spaces `Intl` uses in `en-ZA` amounts (use `plainSpaces`); inputs at 16px or more; `inputmode` for amounts and phones. **MFA re-checks** are keyed on the session's `aal`, not the token: the browser refreshes the token when you return from the authenticator app, and keying on the token restarted enrolment with a new QR code (fixed in 1.0.1; `e2e/phase0.cjs` guards it). **Also:** Supabase returns the MFA QR code as an unencoded SVG data URL; `safeSvgDataUrl()` re-encodes it.
 
 ## 6. Repo layout
 
@@ -104,7 +104,7 @@ Step by step, with direct links to this project's Supabase screens (`qlvpqgqogld
 
 
 1. **Supabase:** project `qlvpqgqogldnaminjbtu`, on the free plan for now (Pro later). Auth: Email on, **sign-ups off**, **MFA (TOTP) enabled**. Site URL is the app's address. Add each staff user under Auth → Users.
-2. **Database:** run the migrations in order (`0001_init.sql`, `0002_grants.sql`, `0003_patients_and_staff.sql`, `0004_billing.sql`, `0005_records.sql`, `0006_diary.sql`) in the SQL editor. Then add staff:
+2. **Database:** run the migrations in order (`0001_init.sql`, `0002_grants.sql`, `0003_patients_and_staff.sql`, `0004_billing.sql`, `0005_records.sql`, `0006_diary.sql`, `0007_mfa_switch.sql`) in the SQL editor. Then add staff:
    ```sql
    insert into public.staff (user_id, display_name, role, is_admin, hpcsa_no) values
      ('<doctor-user-id>', 'Dr A.H. Narotam', 'clinician', true, '<HPCSA no>'),
