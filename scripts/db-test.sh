@@ -17,3 +17,21 @@ if [[ "$(echo "$out" | tail -n 1)" != "ALL TESTS PASSED" ]]; then
   echo "Database tests FAILED" >&2
   exit 1
 fi
+
+# The one-paste setup file must match the migrations, and must apply cleanly on its own
+bash scripts/build-setup-sql.sh >/dev/null
+if ! git diff --quiet -- supabase/setup/all-migrations.sql 2>/dev/null; then
+  echo "supabase/setup/all-migrations.sql is out of date: run npm run build:setup-sql and commit it" >&2
+  exit 1
+fi
+dropdb --if-exists "${DB}_setup"
+createdb "${DB}_setup"
+psql -d "${DB}_setup" -v ON_ERROR_STOP=1 -q -f supabase/tests/supabase_stub.sql
+psql -d "${DB}_setup" -v ON_ERROR_STOP=1 -q -f supabase/setup/all-migrations.sql
+out2="$(psql -d "${DB}_setup" -f supabase/tests/db_tests.sql 2>&1)" || true
+if [[ "$(echo "$out2" | tail -n 1)" != "ALL TESTS PASSED" ]]; then
+  echo "$out2" | tail -20
+  echo "Database tests FAILED on the one-paste setup file" >&2
+  exit 1
+fi
+echo "ALL TESTS PASSED (also on the one-paste setup file)"

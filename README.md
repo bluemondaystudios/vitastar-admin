@@ -2,7 +2,7 @@
 
 Patient records, billing and practice records for Vitastar Medical Centre. It's an installable web app (PWA) backed by Supabase. Built by Blue Monday Studios.
 
-The full specification and decisions are in [`CLAUDE.md`](CLAUDE.md).
+The full specification and decisions are in [`CLAUDE.md`](CLAUDE.md). **Setting it up:** [`SETUP.md`](SETUP.md).
 
 ## Run it locally
 
