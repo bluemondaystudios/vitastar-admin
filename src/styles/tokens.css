@@ -1,0 +1,34 @@
+:root {
+  /* Brand (from vitastar.co.za) */
+  --navy: #0d2364;
+  --navy-deep: #071232;
+  --gold: #c09a67;
+  --gold-light: #efe6d9;
+  --paper: #fafaf7;
+  --white: #ffffff;
+  --ink: #1a2238;
+  --grey: #5f6577;
+  --line: #e2ded2;
+  --radius: 12px;
+
+  /* App roles: navy marks the main action, gold is the accent */
+  --primary: var(--navy);
+  --primary-dark: var(--navy);
+  --primary-light: #1d3a8f;
+  --tint: #eef1f9;        /* soft navy wash for active rows and icons */
+  --tint-line: #cfd7ee;
+  --text: var(--ink);
+  --ok: #2f7a3a;
+  --amber: #b7791f;
+  --red: #c53030;
+  --focus: #c09a67;
+  --font: 'Sora Variable', 'Sora', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-serif: 'Fraunces Variable', 'Fraunces', Georgia, serif;
+  --topbar-h: 60px;
+  --bottomnav-h: 64px;
+  --rail-w: 232px;
+  --tap: 48px;
+  --shadow: 0 1px 2px rgb(7 18 50 / 0.06), 0 2px 8px rgb(7 18 50 / 0.05);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+}

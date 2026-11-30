@@ -1,0 +1,134 @@
+# Vitastar Records: build context
+
+Handoff document for **Vitastar Records**, the in-house patient records, billing and practice records system for Vitastar Medical Centre. It's built by Blue Monday Studios (GitHub org `bluemondaystudios`) and follows the same pattern as `bluemondaystudios/edramshuttleadmin`, reusing its stack, CI and conventions. Decisions below were made with the developer; don't reopen them unless the developer asks. Items marked **[CONFIRM]** still need an answer.
+
+---
+
+## 1. The practice and the people
+
+- **Practice:** Vitastar Medical Centre, a family GP practice. K90 Centre, Suite N5B, Cnr North Rand & Rondebult Rd, Jansen Park, Boksburg, 1459. 010 500 0323 · 081 027 2523 · info@vitastar.co.za
+- **Doctor:** Dr A.H. Narotam (GP).
+- **Patients:** cash patients, plus Discovery Health, Bonitas, Bestmed, Sizwe Hosmed, Affinity Health and Kaelo.
+- **Public website:** https://vitastar.co.za, from repo `edwardmawela222/vitastar` (static, GitHub Pages).
+- **Developer:** Blue Monday Studios. Explain choices in plain language; the developer shares updates with a non-technical client.
+
+## 2. The product
+
+The practice currently uses **Sage** and planned to move to **QuickBooks**. Vitastar Records **replaces both** and adds what they asked for: *"a database … to store patient info, medical aid info, and upload clinical notes."* It's custom software paid for **once**, with no software subscription. The only running cost is database hosting, which the practice pays directly to Supabase (section 3).
+
+**Goals**
+1. A patient register: find any patient in seconds by name, ID number, phone or file number.
+2. Medical aid details per patient: scheme, plan, member number, dependant code, main member.
+3. Clinical notes per visit, typed or uploaded (lab results, referrals, scripts, scanned notes), visible to clinicians only.
+4. **Billing:** invoices per visit for cash and medical aid patients (tariff, ICD-10 and NAPPI codes per line), and payments.
+5. **Claims tracking:** what was submitted to each scheme, what it paid or rejected, and the shortfall the patient owes.
+6. **Expenses** with receipt photos, and a **tax-year pack** for SARS or an accountant (port from EDRAM).
+7. An **appointments diary** for bookings by phone, WhatsApp, email and walk-in.
+8. Keep records confidential, unaltered, and for as long as the law requires.
+
+**Non-goals (for now)**
+- **Electronic claim submission.** That needs a licensed switching house (Healthbridge, MediKredit, Altron). Claims are submitted on each scheme's own portal and tracked here.
+- Payroll, full double-entry accounting, e-prescribing, a patient portal, and lab integrations.
+
+**VAT:** the practice isn't VAT-registered, but VAT is a **setting** (`practice_settings.vat_registered`, `vat_no`, `vat_rate_bp`). Off: the document says **INVOICE** and shows no VAT. On: it says **TAX INVOICE**, shows the practice VAT number, and adds VAT (15%) to the subtotal. An invoice takes the setting in force on the day it's issued, and keeps it forever (`seller_snapshot`). Turning VAT on requires a VAT number.
+
+## 3. Decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| App type | PWA, like EDRAM | Works on reception's PC and the doctor's phone or tablet; no app store |
+| Layout | Works on phone and desktop: bottom tabs on phones, a left rail from 900px | Reception desk and consulting room are desktops; the doctor also uses a phone |
+| Repo | `bluemondaystudios/vitastar-admin` (public: code only) | No patient data or secrets ever go in Git |
+| Address | `records.vitastar.co.za` **[CONFIRM]** | Separate origin from the public site |
+| Hosting | GitHub Pages via Actions | Free |
+| Backend | **Supabase Pro (paid), in the practice's name** | The free tier pauses after about a week of inactivity and has no restorable backups. Pro is about US$25/month (check current pricing) |
+| Region | Closest Supabase region on offer. If outside South Africa, it's a cross-border transfer of health information (POPIA s72); Supabase's DPA covers it. Tell the practice **[CONFIRM]** | |
+| Users | Staff allowlist (`staff`) with a **role** (`clinician` or `reception`) and an **admin** flag. Sign-ups off | Reception never sees clinical information |
+| Sign-in | Email + password, then an **authenticator app code (TOTP MFA) for everyone**. The database refuses everything without it (`aal2`) | Health data |
+| Idle sign-out | After `idle_sign_out_minutes` (default 15) without activity | Shared reception PCs |
+| Connectivity | Online-only for data; the app shell opens offline. Expense capture may work offline later (as EDRAM) | Health data shouldn't sit in a browser's offline store |
+| Numbers | Patient files `VS-00001`; invoices `INV-0001` **[CONFIRM prefixes]**. Payment terms 30 days | |
+
+## 4. Architecture
+
+Same as EDRAM: a React + Vite + TypeScript PWA on GitHub Pages; Supabase for Auth, Postgres and Storage. **Business rules live in the database** (`supabase/migrations/0001_init.sql`), not only in the UI:
+
+- **Access:** `is_staff()`, `is_clinician()` and `is_admin()` all require an active staff row **and** `aal2`. `whoami()` works before MFA, so the app can tell someone they aren't set up yet.
+- **No self-escalation:** nobody can change their own role, admin flag or active state (`guard_staff`). An admin therefore can't make themselves a clinician to read notes.
+- **Clinical information** (`patient_clinical`, `clinical_notes`, `documents`) has **no table grants**. It's read and written only through security-definer functions, which check the role and **log each access** in `access_log`:
+  - `patient_clinical_record(patient_id)` → `{summary, notes}`; others' unsigned drafts stay private
+  - `save_clinical_summary(...)`, `save_note(...)`, `sign_note(id)`, `delete_draft_note(id)`
+  - `add_document(...)` registers a file and returns its `storage_path`; **then** the app uploads to that path
+  - `patient_documents(patient_id)`: clinicians see everything (logged); reception sees administrative kinds only
+  - `log_document_open(id)`: call it before opening a file
+- **Signed notes are permanent.** Corrections are addenda (`amends_note_id`). The database sets `signed_at`.
+- **Documents are never changed or deleted.** Storage bucket `patient-files` is private. Uploads are allowed only to registered paths; reception can open administrative kinds only. Bucket `receipts` holds expense slips.
+- **Billing**, as in EDRAM: gap-free numbers from the hidden `counters` table; issued invoices frozen; void with a reason (blocked while payments or claims exist); payments and claims only on issued invoices; totals and VAT calculated by the database. A `medical_aid` invoice needs a membership of the same patient and an ICD-10 code on every line.
+- **Logs:** `audit_log` records every change. Rows from clinical tables are flagged `clinical`, and admins see those only if they're also clinicians. `access_log` records every look at clinical information. Both are readable by admins only.
+- **Never deleted:** patients (archive), medical aid memberships (end-date with `valid_to`), expenses (soft delete), documents, and files.
+
+## 5. Tech stack
+
+React 19, Vite, TypeScript (strict), React Router (**hash router**), `@supabase/supabase-js` v2 (PKCE), TanStack Query, react-hook-form + zod, jsPDF + autotable, fflate, vite-plugin-pwa, Vitest. Fonts: Sora (text) and Fraunces (headings), as on the website. Plain CSS with custom properties.
+
+**Brand tokens** (from vitastar.co.za): navy `#0D2364` (main action), navy-deep `#071232` (top bar, sign-in), gold `#C09A67` (accent), gold-light `#EFE6D9`, paper `#FAFAF7`, ink `#1A2238`, line `#E2DED2`. Logo: `src/assets/logo.png` (256px from the website; ask for a higher-resolution one). Icons: `node scripts/make-icons.mjs`.
+
+**Gotchas carried over from EDRAM:** jsPDF can't draw the special spaces `Intl` uses in `en-ZA` amounts (use `plainSpaces`); inputs at 16px or more; `inputmode` for amounts and phones. **New here:** Supabase returns the MFA QR code as an unencoded SVG data URL; `safeSvgDataUrl()` re-encodes it.
+
+## 6. Repo layout
+
+```
+src/lib/            supabase, money, dates, phone, roles, idle, greeting (+ tests)
+src/features/auth/  sign-in, MFA enrol/challenge, RequireAuth, StaffContext, idle sign-out
+src/features/       dashboard, patients, billing, more (later: clinical, appointments, expenses, reports, settings, staff)
+src/ui/             AppShell, Logo, Icon, Sheet, EmptyState, PageHeader, Field
+src/styles/         tokens.css, base.css, app.css
+supabase/migrations 0001_init.sql (schema and rules), 0002_grants.sql (exact rights for `authenticated`; nothing for anon)
+supabase/tests      supabase_stub.sql (fake auth/storage; NEVER run on the real project), db_tests.sql
+scripts/            db-test.sh, make-icons.mjs
+e2e/phase0.cjs      headless walkthrough against a fake Supabase, saves screenshots/
+```
+
+## 7. Setup (developer)
+
+1. **Supabase:** a **Pro** project in the practice's name. Auth: Email on, **sign-ups off**, **MFA (TOTP) enabled**. Site URL is the app's address. Add each staff user under Auth → Users.
+2. **Database:** run `0001_init.sql`, then `0002_grants.sql`, in the SQL editor. Then add staff:
+   ```sql
+   insert into public.staff (user_id, display_name, role, is_admin, hpcsa_no) values
+     ('<doctor-user-id>', 'Dr A.H. Narotam', 'clinician', true, '<HPCSA no>'),
+     ('<developer-user-id>', 'Blue Monday Studios', 'reception', true, null);
+   ```
+   The developer is **not** a clinician, so it can't read clinical notes. Once the practice is set up, consider removing the developer's admin flag.
+3. **GitHub:** Settings → Pages → Source: GitHub Actions; custom domain. Variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
+4. **DNS:** CNAME `records` → `bluemondaystudios.github.io`.
+5. **Lost phone:** in the Supabase dashboard, remove the user's MFA factor (Auth → Users → user → factors) and revoke their sessions. They set up the authenticator again at next sign-in.
+
+## 8. Security and law (general guidance, not legal advice)
+
+- **POPIA:** health information is special personal information. Providers may process it for treatment (s32). The practice is the responsible party; Supabase is an operator (s21 agreement: its DPA). Report breaches (s22). No patient data in Git, logs, analytics or error trackers.
+- **HPCSA record-keeping (Booklet 9):** generally at least 6 years after the last visit; for minors, until age 21; longer in some cases. Nothing is ever deleted. **[CONFIRM with the practice]**
+- The browser only has the publishable key. `noindex`, `robots.txt` with `Disallow: /`, and `no-referrer`.
+
+## 9. Phases
+
+- **Phase 0 (done):** repo, CI, full schema and rules with 74 database checks, sign-in with MFA, roles, idle sign-out, app shell. ✅ Staff can install the app, sign in with an authenticator code, and see an empty Today screen.
+- **Phase 1:** patient register, medical aid memberships, administrative documents (ID, medical aid card), Settings and Staff screens (admin). ✅ Reception registers a patient with a photo of their medical aid card, and finds them by name, ID or phone in under 5 seconds.
+- **Phase 2:** visits, clinical summary, notes (draft, sign, addenda, ICD-10 search), clinical documents, and the access log screen. ✅ The doctor writes and signs a note, attaches a lab result, and the access log shows who looked.
+- **Phase 3:** billing: the invoice editor (tariff, ICD-10 and NAPPI codes), INVOICE or TAX INVOICE PDF, share, payments, claims tracking, and the outstanding/shortfall view.
+- **Phase 4:** expenses, tax-year reports, the export pack and backup (port from EDRAM; the backup includes clinical data only when run by a clinician).
+- **Phase 5:** appointments diary.
+- **Phase 6 (confirm first):** importing from Sage, a website booking form, and chronic-patient recall reminders.
+
+## 10. Working conventions
+
+Same as EDRAM: work on a feature branch; open a PR and merge only when the developer asks. Before pushing: `npm test`, `npm run typecheck`, `npm run test:db` (local Postgres 16), and screenshots at 390×844 and 1366×768 (`node e2e/phase0.cjs` against `vite preview`). Send the developer screenshots of new screens. Keep secrets out of chat, the repo and logs; ask for credentials through the secure form.
+
+## 11. Open questions for the practice
+
+1. What's in Sage today (patients, accounts, opening balances) that needs importing?
+2. How do they submit claims today, and which tariff codes do they use most?
+3. Who will use the system (doctor, nurse, reception, a practice manager)?
+4. Agreement to Supabase Pro in the practice's name.
+5. The app's address, and the file and invoice prefixes.
+6. Practice number (BHF/PCNS), the doctor's HPCSA number, and bank details for invoices.
+7. A higher-resolution logo.

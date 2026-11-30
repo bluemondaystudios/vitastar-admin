@@ -1,0 +1,272 @@
+\set ON_ERROR_STOP 1
+\set QUIET 1
+\pset tuples_only on
+\pset format unaligned
+-- Vitastar Records: database rule tests. Last line must be: ALL TESTS PASSED
+
+create function pg_temp.expect_error(q text, pat text) returns void language plpgsql as $f$
+begin
+  execute q;
+  raise exception 'EXPECTED ERROR NOT RAISED: %', q;
+exception when others then
+  if sqlerrm like 'EXPECTED ERROR NOT RAISED%' then raise; end if;
+  if sqlerrm !~* pat then raise exception 'Wrong error for [%]: %', q, sqlerrm; end if;
+  raise notice 'ok, refused: %', left(sqlerrm, 90);
+end $f$;
+
+-- Pretend to be a signed-in user. aal2 = passed the authenticator-app step.
+create function pg_temp.sign_in(p_user text, p_aal text default 'aal2') returns void language sql as $f$
+  select set_config('request.jwt.claims', json_build_object('sub', p_user, 'aal', p_aal)::text, false);
+$f$;
+create function pg_temp.ok(cond boolean, msg text) returns void language plpgsql as $f$
+begin
+  if cond is not true then raise exception 'FAILED: %', msg; end if;
+  raise notice 'ok, %', msg;
+end $f$;
+grant execute on all functions in schema pg_temp to anon, authenticated;
+
+-- D = doctor (clinician, admin) · N = nurse (clinician) · R = reception · V = developer (reception, admin) · X = stranger
+insert into auth.users values
+  ('00000000-0000-0000-0000-00000000000d', 'doctor@example.com'),
+  ('00000000-0000-0000-0000-00000000000e', 'nurse@example.com'),
+  ('00000000-0000-0000-0000-00000000000c', 'reception@example.com'),
+  ('00000000-0000-0000-0000-00000000000f', 'dev@example.com'),
+  ('00000000-0000-0000-0000-0000000000ff', 'stranger@example.com');
+insert into public.staff (user_id, display_name, role, is_admin) values
+  ('00000000-0000-0000-0000-00000000000d', 'Dr Test', 'clinician', true),
+  ('00000000-0000-0000-0000-00000000000e', 'Nurse Test', 'clinician', false),
+  ('00000000-0000-0000-0000-00000000000c', 'Reception Test', 'reception', false),
+  ('00000000-0000-0000-0000-00000000000f', 'Developer', 'reception', true);
+
+set role authenticated;
+
+-- ===== Second sign-in step (MFA) is required =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c', 'aal1');
+select pg_temp.ok((select role = 'reception' and not mfa_ok from whoami()), 'whoami works before MFA and says MFA is still needed');
+select pg_temp.ok((select count(*) from practice_settings) = 0, 'staff see nothing until they pass MFA');
+select pg_temp.expect_error($q$ insert into patients (first_name, last_name) values ('a', 'b') $q$, 'row-level security');
+
+-- ===== Reception (with MFA): patients and medical aid =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+insert into patients (id, first_name, last_name, id_number, phone) values
+  ('a0000000-0000-0000-0000-000000000001', 'Thandi', 'Mokoena', '8001015009087', '082 000 0001'),
+  ('a0000000-0000-0000-0000-000000000002', 'Sipho', 'Dlamini', '7502025009088', '082 000 0002');
+select pg_temp.expect_error($q$ insert into patients (first_name, last_name, id_number) values ('Dup', 'Licate', '8001015009087') $q$, 'duplicate key');
+insert into patients (id, first_name, last_name) values ('a0000000-0000-0000-0000-000000000003', 'Lerato', 'Nkosi');
+select pg_temp.ok(array(select file_no from patients order by file_no) = array['VS-00001', 'VS-00002', 'VS-00003'],
+                  'file numbers VS-00001..3, no gap from the failed insert');
+select pg_temp.expect_error($q$ update patients set file_no = 'VS-09999' where id = 'a0000000-0000-0000-0000-000000000001' $q$, 'cannot be changed');
+select pg_temp.expect_error($q$ delete from patients where id = 'a0000000-0000-0000-0000-000000000003' $q$, 'permission denied');
+
+insert into medical_aid_memberships (id, patient_id, scheme_id, plan, member_no, dependant_code)
+select 'b0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', id, 'Classic Saver', '123456789', '00'
+from schemes where name = 'Discovery Health';
+select pg_temp.expect_error($q$ insert into medical_aid_memberships (patient_id, scheme_id, member_no, is_main_member)
+  select 'a0000000-0000-0000-0000-000000000002', id, '555', false from schemes limit 1 $q$, 'main_member_details');
+
+-- Reception can't reach clinical information
+select pg_temp.expect_error($q$ select patient_clinical_record('a0000000-0000-0000-0000-000000000001') $q$, 'clinicians only');
+select pg_temp.expect_error($q$ select * from clinical_notes $q$, 'permission denied');
+select pg_temp.expect_error($q$ select * from patient_clinical $q$, 'permission denied');
+select pg_temp.expect_error($q$ select * from documents $q$, 'permission denied');
+select pg_temp.expect_error($q$ select save_note(null, 'a0000000-0000-0000-0000-000000000001', null, 'x', '{}') $q$, 'clinicians only');
+select pg_temp.expect_error($q$ select add_document('c0000000-0000-0000-0000-000000000009', 'a0000000-0000-0000-0000-000000000001', null, 'lab_result', 'FBC', null, 'pdf', 'application/pdf', 1000) $q$, 'only clinicians');
+
+-- Reception adds an administrative document (medical aid card) and uploads it
+select storage_path as card_path from add_document('c0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', null,
+  'medical_aid_card', 'Discovery card', current_date, 'jpg', 'image/jpeg', 120000);
+insert into storage.objects (bucket_id, name) values
+  ('patient-files', 'a0000000-0000-0000-0000-000000000001/c0000000-0000-0000-0000-000000000001.jpg');
+select pg_temp.expect_error($q$ insert into storage.objects (bucket_id, name) values ('patient-files', 'a0000000-0000-0000-0000-000000000001/unregistered.pdf') $q$, 'row-level security');
+select pg_temp.expect_error($q$ select add_document('c0000000-0000-0000-0000-000000000008', 'a0000000-0000-0000-0000-000000000001', null, 'other_admin', 'x', null, '../x', 'text/plain', 1) $q$, 'Unsupported file type');
+
+-- Visit (encounter) created at reception
+insert into encounters (id, patient_id, reason, clinician_id) values
+  ('e0000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'Follow-up: blood pressure', '00000000-0000-0000-0000-00000000000d');
+
+-- ===== Doctor: clinical notes and documents =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select save_clinical_summary('a0000000-0000-0000-0000-000000000001', 'Penicillin', 'Hypertension', 'Amlodipine 5mg daily');
+select pg_temp.ok((select patient_clinical_record('a0000000-0000-0000-0000-000000000001') #>> '{summary,allergies}') = 'Penicillin',
+                  'doctor reads the clinical summary');
+
+create temp table t_note (id uuid);
+grant all on t_note to authenticated;
+insert into t_note select id from save_note(null, 'a0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001', 'BP 150/95. Draft.', '{I10}');
+select save_note((select id from t_note), 'a0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001', 'BP 150/95. Continue amlodipine, recheck in 4 weeks.', '{I10}');
+select pg_temp.expect_error($q$ select save_note(null, 'a0000000-0000-0000-0000-000000000002', 'e0000000-0000-0000-0000-000000000001', 'x', '{}') $q$, 'different patient');
+
+-- The nurse can't see the doctor's unsigned draft, and can't edit or sign it
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000e');
+select pg_temp.ok(jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'notes') = 0,
+                  'another clinician cannot see an unsigned draft');
+select pg_temp.expect_error(format($q$ select sign_note(%L) $q$, (select id from t_note)), 'Only the author');
+select pg_temp.expect_error(format($q$ select save_note(%L, 'a0000000-0000-0000-0000-000000000001', null, 'hijack', '{}') $q$, (select id from t_note)), 'Only the author');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.expect_error($q$ select sign_note(id) from save_note(null, 'a0000000-0000-0000-0000-000000000001', null, '   ', '{}') $q$, 'empty note');
+select sign_note((select id from t_note));
+select pg_temp.expect_error(format($q$ select save_note(%L, 'a0000000-0000-0000-0000-000000000001', null, 'changed', '{}') $q$, (select id from t_note)), 'signed note cannot be changed');
+select pg_temp.expect_error(format($q$ select delete_draft_note(%L) $q$, (select id from t_note)), 'signed note cannot be changed');
+select sign_note(id) from save_note(null, 'a0000000-0000-0000-0000-000000000001', null, 'Addendum: patient reports dizziness on amlodipine.', '{}', (select id from t_note));
+select pg_temp.expect_error($q$ select save_note(null, 'a0000000-0000-0000-0000-000000000002', null, 'x', '{}', (select id from t_note)) $q$, 'same patient');
+
+-- Draft notes can be deleted by their author
+select delete_draft_note(id) from save_note(null, 'a0000000-0000-0000-0000-000000000001', null, 'scratch', '{}');
+
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000e');
+select pg_temp.ok(jsonb_array_length(patient_clinical_record('a0000000-0000-0000-0000-000000000001') -> 'notes') = 2,
+                  'signed note and its addendum visible to the nurse');
+
+-- Clinical document: registered, uploaded, listed
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select add_document('c0000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001',
+  'lab_result', 'Lipogram', current_date, 'pdf', 'application/pdf', 80000);
+insert into storage.objects (bucket_id, name) values
+  ('patient-files', 'a0000000-0000-0000-0000-000000000001/c0000000-0000-0000-0000-000000000002.pdf');
+select pg_temp.ok((select count(*) from patient_documents('a0000000-0000-0000-0000-000000000001')) = 2, 'doctor sees both documents');
+select log_document_open('c0000000-0000-0000-0000-000000000002');
+do $$ declare n int; begin
+  delete from storage.objects where bucket_id = 'patient-files';
+  get diagnostics n = row_count;
+  perform pg_temp.ok(n = 0, 'patient files cannot be deleted');
+end $$;
+
+-- Reception sees only the administrative document, in the list and in storage
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) from patient_documents('a0000000-0000-0000-0000-000000000001')) = 1, 'reception sees only the medical aid card');
+select pg_temp.ok((select count(*) from storage.objects where bucket_id = 'patient-files') = 1, 'reception can open only the administrative file');
+select pg_temp.expect_error($q$ select log_document_open('c0000000-0000-0000-0000-000000000002') $q$, 'not found');
+
+-- ===== Billing (reception) =====
+insert into invoices (id, patient_id, encounter_id) values ('10000000-0000-0000-0000-000000000001', 'a0000000-0000-0000-0000-000000000001', 'e0000000-0000-0000-0000-000000000001');
+insert into invoice_lines (invoice_id, position, description, tariff_code, icd10_codes, quantity, unit_price_cents) values
+  ('10000000-0000-0000-0000-000000000001', 1, 'GP consultation', '0190', '{I10}', 1, 52000),
+  ('10000000-0000-0000-0000-000000000001', 2, 'Blood glucose test', '4057', '{I10}', 1, 9550);
+select pg_temp.ok((select (subtotal_cents, vat_cents, total_cents) = (61550::bigint, 0::bigint, 61550::bigint) from invoices where id = '10000000-0000-0000-0000-000000000001'),
+                  'not VAT-registered: total = R615.50, no VAT');
+select pg_temp.expect_error($q$ update invoices set total_cents = 1, subtotal_cents = 1 where id = '10000000-0000-0000-0000-000000000001' $q$, 'worked out by the database');
+select pg_temp.expect_error($q$ insert into invoices (patient_id, bill_to) values ('a0000000-0000-0000-0000-000000000002', 'medical_aid') $q$, 'medical_aid_needs_membership');
+select pg_temp.expect_error($q$ insert into invoices (patient_id, bill_to, membership_id) values ('a0000000-0000-0000-0000-000000000002', 'medical_aid', 'b0000000-0000-0000-0000-000000000001') $q$, 'different patient');
+select pg_temp.expect_error($q$ update invoices set status = 'issued', seq = 9, number = 'INV-0009', issue_date = current_date where id = '10000000-0000-0000-0000-000000000001' $q$, 'issue_invoice');
+select pg_temp.ok((select number = 'INV-0001' and seller_snapshot ->> 'vat_registered' = 'false' from issue_invoice('10000000-0000-0000-0000-000000000001')),
+                  'issued as INV-0001 with the practice details captured');
+select pg_temp.expect_error($q$ update invoice_lines set unit_price_cents = 1 where invoice_id = '10000000-0000-0000-0000-000000000001' $q$, 'cannot be changed');
+select pg_temp.expect_error($q$ update invoices set notes = 'x' where id = '10000000-0000-0000-0000-000000000001' $q$, 'cannot be changed');
+
+-- Settings: only admins; VAT needs a VAT number
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+do $$ declare n int; begin
+  update practice_settings set vat_registered = true, vat_no = '4000000000';
+  get diagnostics n = row_count;
+  perform pg_temp.ok(n = 0, 'reception cannot change practice settings');
+end $$;
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.expect_error($q$ update practice_settings set vat_registered = true $q$, 'vat_needs_number');
+update practice_settings set vat_registered = true, vat_no = '4000000000';
+
+-- Medical aid invoice with VAT
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+insert into invoices (id, patient_id, bill_to, membership_id) values
+  ('10000000-0000-0000-0000-000000000002', 'a0000000-0000-0000-0000-000000000001', 'medical_aid', 'b0000000-0000-0000-0000-000000000001');
+insert into invoice_lines (id, invoice_id, description, tariff_code, unit_price_cents) values
+  ('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'GP consultation', '0190', 52000);
+select pg_temp.ok((select (vat_rate_bp, subtotal_cents, vat_cents, total_cents) = (1500, 52000::bigint, 7800::bigint, 59800::bigint) from invoices where id = '10000000-0000-0000-0000-000000000002'),
+                  'VAT-registered: R520.00 + 15% VAT R78.00 = R598.00');
+select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000002') $q$, 'ICD-10');
+update invoice_lines set icd10_codes = '{J06.9}' where id = '20000000-0000-0000-0000-000000000001';
+select pg_temp.ok((select number = 'INV-0002' and membership_snapshot ->> 'scheme_name' = 'Discovery Health' and seller_snapshot ->> 'vat_no' = '4000000000'
+                   from issue_invoice('10000000-0000-0000-0000-000000000002')),
+                  'INV-0002 issued with the scheme and VAT number captured');
+
+-- Claims and payments
+select pg_temp.expect_error($q$ insert into claims (invoice_id, membership_id, claimed_cents) values ('10000000-0000-0000-0000-000000000003', 'b0000000-0000-0000-0000-000000000001', 100) $q$, 'issued invoices');
+insert into claims (id, invoice_id, membership_id, claimed_cents, scheme_reference) values
+  ('30000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000002', 'b0000000-0000-0000-0000-000000000001', 59800, 'DH-778899');
+select pg_temp.expect_error($q$ update claims set status = 'rejected' where id = '30000000-0000-0000-0000-000000000001' $q$, 'rejection_needs_reason');
+update claims set status = 'part_paid' where id = '30000000-0000-0000-0000-000000000001';
+select pg_temp.expect_error($q$ insert into payments (invoice_id, payer, claim_id, amount_cents) values ('10000000-0000-0000-0000-000000000001', 'medical_aid', '30000000-0000-0000-0000-000000000001', 100) $q$, 'different invoice');
+insert into payments (invoice_id, payer, claim_id, amount_cents, method, reference) values
+  ('10000000-0000-0000-0000-000000000002', 'medical_aid', '30000000-0000-0000-0000-000000000001', 45000, 'eft', 'DH remittance');
+select pg_temp.ok((select (paid_cents, scheme_paid_cents, balance_cents) = (45000::bigint, 45000::bigint, 14800::bigint)
+                   from invoice_balances where id = '10000000-0000-0000-0000-000000000002'),
+                  'scheme paid R450.00; patient owes the R148.00 shortfall');
+insert into payments (invoice_id, payer, amount_cents, method) values ('10000000-0000-0000-0000-000000000002', 'patient', 14800, 'card');
+select pg_temp.expect_error($q$ select void_invoice('10000000-0000-0000-0000-000000000002', 'mistake') $q$, 'payments recorded');
+
+-- Voiding INV-0001 (no payments, no claims)
+select pg_temp.expect_error($q$ select void_invoice('10000000-0000-0000-0000-000000000001', ' ') $q$, 'reason is required');
+select pg_temp.ok((select status = 'void' and number = 'INV-0001' from void_invoice('10000000-0000-0000-0000-000000000001', 'Billed to the wrong patient')),
+                  'INV-0001 voided, keeps its number');
+
+-- Drafts can be deleted with their lines
+insert into invoices (id, patient_id) values ('10000000-0000-0000-0000-000000000003', 'a0000000-0000-0000-0000-000000000002');
+insert into invoice_lines (invoice_id, description, unit_price_cents) values ('10000000-0000-0000-0000-000000000003', 'temp', 100);
+delete from invoices where id = '10000000-0000-0000-0000-000000000003';
+select pg_temp.ok(not exists (select 1 from invoice_lines where invoice_id = '10000000-0000-0000-0000-000000000003'), 'draft deleted with its lines');
+
+-- Expenses: soft delete only
+insert into expenses (id, amount_cents, vat_cents, category, supplier) values
+  ('f0000000-0000-0000-0000-000000000001', 115000, 15000, 'medical_supplies', 'Medical Wholesaler'),
+  ('f0000000-0000-0000-0000-000000000002', 5000, 0, 'bank_charges', 'Bank');
+select pg_temp.expect_error($q$ delete from expenses where id = 'f0000000-0000-0000-0000-000000000002' $q$, 'permission denied');
+update expenses set deleted_at = now() where id = 'f0000000-0000-0000-0000-000000000002';
+select pg_temp.ok((select count(*) filter (where kind = 'income') = 2 and count(*) filter (where kind = 'expense') = 1 from ledger),
+                  'ledger: two payments in, one expense out (soft-deleted one left out)');
+
+-- Appointments
+insert into appointments (caller_name, caller_phone, starts_at, source) values ('New caller', '083 000 0000', now() + interval '1 day', 'whatsapp');
+select pg_temp.expect_error($q$ insert into appointments (starts_at) values (now()) $q$, 'who_is_coming');
+
+-- ===== Staff rules: nobody changes their own access =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.expect_error($q$ update staff set role = 'clinician' where user_id = '00000000-0000-0000-0000-00000000000f' $q$, 'own access');
+update staff set display_name = 'Developer (setup)' where user_id = '00000000-0000-0000-0000-00000000000f';
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+do $$ declare n int; begin
+  update staff set is_admin = true where user_id = '00000000-0000-0000-0000-00000000000e';
+  get diagnostics n = row_count;
+  perform pg_temp.ok(n = 0, 'non-admins cannot change staff');
+end $$;
+
+-- ===== Logs =====
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000f');
+select pg_temp.ok((select count(*) from audit_log) > 10 and not exists (select 1 from audit_log where clinical),
+                  'non-clinical admin reads the change log, but no clinical entries');
+select pg_temp.ok((select count(*) from access_log) >= 4, 'access log records who looked at clinical information');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000d');
+select pg_temp.ok(exists (select 1 from audit_log where clinical and table_name = 'clinical_notes'), 'clinician admin sees clinical change entries');
+select pg_temp.ok(exists (select 1 from access_log where action = 'open_document' and detail = 'Lipogram'), 'opening a document is logged');
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000c');
+select pg_temp.ok((select count(*) from audit_log) = 0 and (select count(*) from access_log) = 0, 'reception cannot read the logs');
+select pg_temp.expect_error($q$ select * from counters $q$, 'permission denied');
+
+-- ===== Deactivated staff lose access =====
+reset role;
+update public.staff set active = false where user_id = '00000000-0000-0000-0000-00000000000e';
+set role authenticated;
+select pg_temp.sign_in('00000000-0000-0000-0000-00000000000e');
+select pg_temp.ok((select count(*) from patients) = 0, 'deactivated staff see nothing');
+select pg_temp.expect_error($q$ select patient_clinical_record('a0000000-0000-0000-0000-000000000001') $q$, 'clinicians only');
+
+-- ===== Signed-in stranger (even with MFA) =====
+select pg_temp.sign_in('00000000-0000-0000-0000-0000000000ff');
+select pg_temp.ok((select count(*) from patients) + (select count(*) from invoices) + (select count(*) from medical_aid_memberships)
+                  + (select count(*) from expenses) + (select count(*) from storage.objects) + (select count(*) from staff)
+                  + (select count(*) from practice_settings) + (select count(*) from audit_log) + (select count(*) from access_log) = 0,
+                  'stranger sees no rows anywhere');
+select pg_temp.ok(not exists (select 1 from whoami()), 'whoami tells a stranger nothing');
+select pg_temp.expect_error($q$ insert into patients (first_name, last_name) values ('x', 'y') $q$, 'row-level security');
+select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000002') $q$, 'Not allowed');
+select pg_temp.expect_error($q$ select patient_documents('a0000000-0000-0000-0000-000000000001') $q$, 'Not allowed');
+select pg_temp.expect_error($q$ insert into storage.objects (bucket_id, name) values ('receipts', 'x.jpg') $q$, 'row-level security');
+
+-- ===== Not signed in (anon) =====
+reset role;
+set role anon;
+select set_config('request.jwt.claims', '', false);
+select pg_temp.expect_error($q$ select count(*) from patients $q$, 'permission denied');
+select pg_temp.expect_error($q$ select issue_invoice('10000000-0000-0000-0000-000000000002') $q$, 'permission denied');
+select pg_temp.expect_error($q$ select whoami() $q$, 'permission denied');
+reset role;
+\echo ALL TESTS PASSED

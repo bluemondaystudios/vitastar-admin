@@ -1,0 +1,69 @@
+import { useState } from 'react';
+import { useAuth } from '../auth/AuthProvider';
+import { useStaff } from '../auth/StaffContext';
+import { signOut } from '../auth/signOut';
+import { roleLabel } from '../../lib/roles';
+import { Icon, type IconName } from '../../ui/Icon';
+
+const ITEMS: { label: string; icon: IconName; hint: string }[] = [
+  { label: 'Expenses', icon: 'receipt', hint: 'Practice costs with receipt photos' },
+  { label: 'Reports and export', icon: 'chart', hint: 'Tax-year totals and the pack for SARS' },
+  { label: 'Settings', icon: 'settings', hint: 'Practice, bank and VAT details' },
+  { label: 'Staff', icon: 'shield', hint: 'Who has access, and their role' },
+  { label: 'Backup', icon: 'download', hint: 'Download everything' },
+];
+
+export function MorePage() {
+  const { session } = useAuth();
+  const staff = useStaff();
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <div className="page">
+      <div className="page-head">
+        <h1>More</h1>
+        {session?.user.email ? (
+          <p className="muted">
+            Signed in as {session.user.email} {staff ? <span className="role-badge">{roleLabel(staff)}</span> : null}
+          </p>
+        ) : null}
+      </div>
+
+      <ul className="list card">
+        {ITEMS.map((item) => (
+          <li key={item.label}>
+            <div className="list-row is-disabled" aria-disabled="true">
+              <span className="list-icon">
+                <Icon name={item.icon} />
+              </span>
+              <span className="list-main">
+                <strong>{item.label}</strong>
+                <span className="muted small">{item.hint}</span>
+              </span>
+              <span className="muted small">Soon</span>
+            </div>
+          </li>
+        ))}
+      </ul>
+
+      <ul className="list card">
+        <li>
+          <button type="button" className="list-row" disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              await signOut();
+            }}>
+            <span className="list-icon">
+              <Icon name="logout" />
+            </span>
+            <span className="list-main">
+              <strong>{busy ? 'Signing out…' : 'Sign out'}</strong>
+            </span>
+          </button>
+        </li>
+      </ul>
+
+      <p className="muted small center">Vitastar Records v{__APP_VERSION__} · Built by Blue Monday Studios</p>
+    </div>
+  );
+}
