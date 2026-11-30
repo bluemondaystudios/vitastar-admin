@@ -9,8 +9,8 @@ do $$
 declare
   r extensions.http_response;
 begin
-  r := extensions.http_get('https://raw.githubusercontent.com/bluemondaystudios/vitastar-admin/e2169b6386672edfed72a555b9b080d4a79f6580/supabase/setup/all-migrations.sql');
-  if r.status <> 200 or r.content not like '%-- 0006_diary.sql%' then
+  r := extensions.http_get('https://raw.githubusercontent.com/bluemondaystudios/vitastar-admin/98e75fd50eae7d4a64ec71d7fc9e210a7b524987/supabase/setup/all-migrations.sql');
+  if r.status <> 200 or r.content not like '%-- 0007_mfa_switch.sql%' then
     raise exception 'Could not download the setup file (status %). Nothing was changed.', r.status;
   end if;
   -- The file wraps itself in begin/commit; inside this block it is already one transaction
