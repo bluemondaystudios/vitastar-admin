@@ -5,8 +5,11 @@ Each step links straight to the right screen. Do them in order; most take a minu
 
 ## 1. Supabase project
 
-1. **Plan:** the project should be on **Pro** and owned by the practice (it holds patient records; the free plan pauses and has no restorable backups).
-   [Billing](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/settings/billing)
+1. **Plan:** the **free plan** while the practice tries the system out. On the free plan:
+   - there are no backups to restore, so **make a backup in the app regularly** (More → Backup; Today reminds admins after 30 days), and keep the ZIP somewhere safe and private;
+   - the project **pauses after about a week without use**; restore it from the [dashboard](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu) if that happens;
+   - file storage is about **1 GB** (receipts and patient documents).
+   Move to **Pro** ([billing](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/settings/billing)) once the practice is happy and relies on it day to day.
 2. **Sign-ups off, email on:** [Sign In / Providers](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/auth/providers): turn **off** "Allow new users to sign up"; keep Email on.
 3. **Authenticator app (MFA) on:** [Multi-Factor](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/auth/mfa): enable **TOTP (App Authenticator)**.
 4. **Site address:** [URL Configuration](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/auth/url-configuration): Site URL `https://records.vitastar.co.za` (or the address you choose).

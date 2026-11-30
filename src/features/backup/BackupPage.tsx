@@ -80,7 +80,8 @@ export function BackupPage() {
       <section className="section">
         <h2>Why this matters</h2>
         <ul className="plain-list muted">
-          <li>Supabase keeps daily backups of the database, but this file is the practice's own copy, outside any service.</li>
+          <li>The free Supabase plan doesn't keep backups you can download or restore. This file is the practice's own copy of everything.</li>
+          <li>The free plan also pauses a project after about a week with nobody using it. Everyday use prevents that; a paused project can be restored from the Supabase dashboard.</li>
           <li>Patient records must be kept for years (generally at least 6 after the last visit), and SARS can ask for 5 years of records.</li>
           <li>Do it once a month. Today reminds admins when it's been more than 30 days.</li>
         </ul>
