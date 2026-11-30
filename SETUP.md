@@ -12,7 +12,7 @@ Each step links straight to the right screen. Do them in order; most take a minu
    Move to **Pro** ([billing](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/settings/billing)) once the practice is happy and relies on it day to day.
 2. **Sign-ups off, email on:** [Sign In / Providers](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/auth/providers): turn **off** "Allow new users to sign up"; keep Email on.
 3. **Authenticator app (MFA) on:** [Multi-Factor](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/auth/mfa): enable **TOTP (App Authenticator)**.
-4. **Site address:** [URL Configuration](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/auth/url-configuration): Site URL `https://records.vitastar.co.za` (or the address you choose).
+4. **Site address:** [URL Configuration](https://supabase.com/dashboard/project/qlvpqgqogldnaminjbtu/auth/url-configuration): Site URL `https://admin.vitastar.co.za` (or the address you choose).
 
 ## 2. Database (one short paste)
 
@@ -35,8 +35,8 @@ Everyone else is added later in the app: **More → Staff → Add** (create thei
 2. [GitHub → Actions variables](https://github.com/bluemondaystudios/vitastar-admin/settings/variables/actions) → **New repository variable**, twice (Variables, not Secrets; both are public by design):
    - `VITE_SUPABASE_URL` = `https://qlvpqgqogldnaminjbtu.supabase.co`
    - `VITE_SUPABASE_PUBLISHABLE_KEY` = the publishable key
-3. [GitHub → Pages](https://github.com/bluemondaystudios/vitastar-admin/settings/pages): Source **GitHub Actions**; Custom domain `records.vitastar.co.za`; tick **Enforce HTTPS** once offered.
-4. **DNS** (wherever vitastar.co.za is managed): CNAME `records` → `bluemondaystudios.github.io`.
+3. [GitHub → Pages](https://github.com/bluemondaystudios/vitastar-admin/settings/pages): Source **GitHub Actions**; Custom domain `admin.vitastar.co.za`; tick **Enforce HTTPS** once offered.
+4. **DNS** (wherever vitastar.co.za is managed): CNAME `admin` → `bluemondaystudios.github.io`.
 
 The site builds and deploys when the branch is merged into `main`.
 

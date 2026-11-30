@@ -39,7 +39,7 @@ The practice currently uses **Sage** and planned to move to **QuickBooks**. Vita
 | App type | PWA, like EDRAM | Works on reception's PC and the doctor's phone or tablet; no app store |
 | Layout | Works on phone and desktop: bottom tabs on phones, a left rail from 900px | Reception desk and consulting room are desktops; the doctor also uses a phone |
 | Repo | `bluemondaystudios/vitastar-admin` (public: code only) | No patient data or secrets ever go in Git |
-| Address | `records.vitastar.co.za` **[CONFIRM]** | Separate origin from the public site |
+| Address | `admin.vitastar.co.za` (set up: DNS done, GitHub Pages custom domain set) | Separate origin from the public site |
 | Hosting | GitHub Pages via Actions | Free |
 | Backend | **Supabase free plan for now** (project `qlvpqgqogldnaminjbtu`), moving to **Pro** once the practice is satisfied (developer's decision) | While on free: no restorable backups, so the in-app **Backup** (download everything, as in EDRAM) is the practice's only copy; the project pauses after about a week of inactivity; storage is about 1 GB. Pro adds daily backups and no pausing (about US$25/month; check current pricing) |
 | Region | Closest Supabase region on offer. If outside South Africa, it's a cross-border transfer of health information (POPIA s72); Supabase's DPA covers it. Tell the practice **[CONFIRM]** | |
@@ -113,7 +113,7 @@ Step by step, with direct links to this project's Supabase screens (`qlvpqgqogld
    The developer is **not** a clinician, so it can't read clinical notes. Once the practice is set up, consider removing the developer's admin flag.
    After that, admins add further staff in the app (More → Staff → Add) using the email of a login created in Supabase.
 3. **GitHub:** Settings → Pages → Source: GitHub Actions; custom domain. Variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`.
-4. **DNS:** CNAME `records` → `bluemondaystudios.github.io`.
+4. **DNS:** CNAME `admin` → `bluemondaystudios.github.io`.
 5. **Lost phone:** in the Supabase dashboard, remove the user's MFA factor (Auth → Users → user → factors) and revoke their sessions. They set up the authenticator again at next sign-in.
 
 ## 8. Security and law (general guidance, not legal advice)
@@ -142,6 +142,6 @@ Same as EDRAM: work on a feature branch; open a PR and merge only when the devel
 2. How do they submit claims today, and which tariff codes do they use most?
 3. Who will use the system (doctor, nurse, reception, a practice manager)?
 4. When to move from the free plan to Supabase Pro (in the practice's name).
-5. The app's address, and the file and invoice prefixes.
+5. The file and invoice prefixes.
 6. Practice number (BHF/PCNS), the doctor's HPCSA number, and bank details for invoices.
 7. A higher-resolution logo.
