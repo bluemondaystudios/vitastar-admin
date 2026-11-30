@@ -37,6 +37,7 @@ export function friendlyError(error: unknown): string {
   if (/row-level security|permission denied|not allowed/i.test(message)) return "Your account isn't allowed to do that. Ask the practice admin to check your access.";
   if (/mfa_verification_failed|invalid totp|invalid mfa|challenge.*(expired|failed)/i.test(message)) return "That code didn't work. Codes change every 30 seconds: type the one showing now.";
   if (/JWT expired|invalid jwt|refresh token/i.test(message)) return 'You were signed out. Sign in again, then retry.';
+  if (/violates foreign key constraint/i.test(message)) return "This is linked to other records (for example notes or invoices), so it can't be removed.";
   // Messages raised by the database rules are already written in plain language.
   return message || 'Something went wrong. Please try again.';
 }

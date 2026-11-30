@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addDays, dueDate, financialYear, financialYearStarting, formatDate, formatMonth, monthRange, todayISO } from './dates';
+import { addDays, dueDate, financialYear, financialYearStarting, formatDate, formatDateTime, formatMonth, localDayBounds, monthRange, todayISO } from './dates';
 
 describe('formatDate', () => {
   it('shows day, short month and year', () => {
@@ -77,5 +77,17 @@ describe('financialYear with other start months', () => {
   it('rejects invalid months', () => {
     expect(() => financialYear('2026-01-01', 0)).toThrow();
     expect(() => financialYear('2026-01-01', 13)).toThrow();
+  });
+});
+
+describe('timestamps', () => {
+  it('formats local date and time', () => {
+    const d = new Date(2026, 10, 26, 14, 5);
+    expect(formatDateTime(d.toISOString())).toBe('26 Nov 2026, 14:05');
+  });
+  it('gives the bounds of the local day', () => {
+    const { start, end } = localDayBounds(new Date(2026, 10, 26, 9, 30));
+    expect(new Date(end).getTime() - new Date(start).getTime()).toBe(24 * 3600 * 1000);
+    expect(new Date(start).getHours()).toBe(0);
   });
 });

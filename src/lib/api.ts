@@ -3,7 +3,7 @@ import { requireSupabase } from './supabase';
 import { searchTerms } from './search';
 import { compressPhoto } from './images';
 import { extensionFor, MAX_UPLOAD_BYTES } from './documentKinds';
-import type { DocumentKind, Membership, Patient, PatientDocument, PracticeSettings, Scheme, StaffMember } from './types';
+import type { AccessLogEntry, ClinicalNote, ClinicalRecord, DocumentKind, Encounter, Membership, Patient, PatientDocument, PracticeSettings, Scheme, StaffMember } from './types';
 import type { StaffRole } from './roles';
 
 const PATIENT_COLUMNS =
@@ -290,6 +290,143 @@ export function useUpdateStaff() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['staff'] });
       void qc.invalidateQueries({ queryKey: ['whoami'] });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Visits (encounters): any staff member can record one; notes hang off them
+// ---------------------------------------------------------------------------
+
+export function useEncounters(patientId: string | undefined) {
+  return useQuery({
+    queryKey: ['encounters', patientId],
+    enabled: !!patientId,
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().from('encounters').select('*').eq('patient_id', patientId!).order('seen_at', { ascending: false });
+      if (error) throw error;
+      return data as Encounter[];
+    },
+  });
+}
+
+/** Today's visits across all patients, for the Today screen. */
+export function useTodaysEncounters(dayStartIso: string, dayEndIso: string) {
+  return useQuery({
+    queryKey: ['encounters', 'today', dayStartIso],
+    queryFn: async () => {
+      const { data, error } = await requireSupabase()
+        .from('encounters')
+        .select('*,patients(first_name,last_name,preferred_name,file_no)')
+        .gte('seen_at', dayStartIso)
+        .lt('seen_at', dayEndIso)
+        .order('seen_at', { ascending: false });
+      if (error) throw error;
+      return data as (Encounter & { patients: Pick<Patient, 'first_name' | 'last_name' | 'preferred_name' | 'file_no'> | null })[];
+    },
+  });
+}
+
+export function useSaveEncounter() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, ...values }: Partial<Omit<Encounter, 'created_at'>> & { patient_id: string }) => {
+      const sb = requireSupabase();
+      const q = id ? sb.from('encounters').update(values).eq('id', id) : sb.from('encounters').insert(values);
+      const { data, error } = await q.select('*').single();
+      if (error) throw error;
+      return data as Encounter;
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['encounters'] }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Clinical record: clinicians only, through logged database functions
+// ---------------------------------------------------------------------------
+
+/** Opening the clinical record is logged in the access log (each load). */
+export function useClinicalRecord(patientId: string | undefined, enabled = true) {
+  return useQuery({
+    queryKey: ['clinical', patientId],
+    enabled: !!patientId && enabled,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false, // every load is an access-log entry: don't add noise
+    queryFn: async () => {
+      const { data, error } = await requireSupabase().rpc('patient_clinical_record', { p_patient_id: patientId });
+      if (error) throw error;
+      return data as ClinicalRecord;
+    },
+  });
+}
+
+export function useSaveClinicalSummary() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { patientId: string; allergies: string; chronic_conditions: string; current_medication: string }) => {
+      const { error } = await requireSupabase().rpc('save_clinical_summary', {
+        p_patient_id: v.patientId, p_allergies: v.allergies, p_chronic_conditions: v.chronic_conditions, p_current_medication: v.current_medication,
+      });
+      if (error) throw error;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+export interface NoteInput {
+  noteId: string | null;
+  patientId: string;
+  encounterId: string | null;
+  body: string;
+  icd10: string[];
+  amendsNoteId: string | null;
+}
+
+export function useSaveNote() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: NoteInput & { sign?: boolean }) => {
+      const sb = requireSupabase();
+      const { data, error } = await sb.rpc('save_note', {
+        p_note_id: v.noteId, p_patient_id: v.patientId, p_encounter_id: v.encounterId, p_body: v.body, p_icd10_codes: v.icd10, p_amends_note_id: v.amendsNoteId,
+      });
+      if (error) throw error;
+      let note = data as ClinicalNote;
+      if (v.sign) {
+        const signed = await sb.rpc('sign_note', { p_note_id: note.id });
+        if (signed.error) throw signed.error;
+        note = signed.data as ClinicalNote;
+      }
+      return note;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+export function useDeleteDraftNote() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (v: { noteId: string; patientId: string }) => {
+      const { error } = await requireSupabase().rpc('delete_draft_note', { p_note_id: v.noteId });
+      if (error) throw error;
+    },
+    onSuccess: (_d, v) => void qc.invalidateQueries({ queryKey: ['clinical', v.patientId] }),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Access log (admins): who looked at clinical information
+// ---------------------------------------------------------------------------
+
+export function useAccessLog(patientId?: string, limit = 200) {
+  return useQuery({
+    queryKey: ['access-log', patientId ?? 'all', limit],
+    queryFn: async () => {
+      let q = requireSupabase().from('access_log').select('id,at,actor,patient_id,action,detail,patients(first_name,last_name,file_no)');
+      if (patientId) q = q.eq('patient_id', patientId);
+      const { data, error } = await q.order('at', { ascending: false }).limit(limit);
+      if (error) throw error;
+      return data as unknown as AccessLogEntry[];
     },
   });
 }

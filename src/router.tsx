@@ -10,6 +10,9 @@ import { PatientDetail } from './features/patients/PatientDetail';
 import { EditPatientPage, NewPatientPage } from './features/patients/PatientEditPages';
 import { SettingsPage } from './features/settings/SettingsPage';
 import { StaffPage } from './features/staff/StaffPage';
+import { ClinicalRecordPage } from './features/clinical/ClinicalRecordPage';
+import { NoteEditorPage } from './features/clinical/NoteEditorPage';
+import { AccessLogPage } from './features/logs/AccessLogPage';
 
 // Hash routes (#/patients) because GitHub Pages can't rewrite deep links to index.html.
 export const router = createHashRouter([
@@ -26,6 +29,10 @@ export const router = createHashRouter([
       { path: 'patients/new', element: <NewPatientPage /> },
       { path: 'patients/:id', element: <PatientDetail /> },
       { path: 'patients/:id/edit', element: <EditPatientPage /> },
+      { path: 'patients/:id/clinical', element: <ClinicalRecordPage /> },
+      { path: 'patients/:id/notes/new', element: <NoteEditorPage /> },
+      { path: 'patients/:id/notes/:noteId', element: <NoteEditorPage /> },
+      { path: 'access-log', element: <AccessLogPage /> },
       { path: 'settings', element: <SettingsPage /> },
       { path: 'staff', element: <StaffPage /> },
       { path: 'billing', element: <BillingPage /> },

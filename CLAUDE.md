@@ -73,6 +73,8 @@ React 19, Vite, TypeScript (strict), React Router (**hash router**), `@supabase/
 
 **Brand tokens** (from vitastar.co.za): navy `#0D2364` (main action), navy-deep `#071232` (top bar, sign-in), gold `#C09A67` (accent), gold-light `#EFE6D9`, paper `#FAFAF7`, ink `#1A2238`, line `#E2DED2`. Logo: `src/assets/logo.png` (256px from the website; ask for a higher-resolution one). Icons: `node scripts/make-icons.mjs`.
 
+**Access-log noise:** every load of `patient_clinical_record` is logged, so its query has `staleTime` 60s and no refetch on window focus. Don't add refetches casually.
+
 **Forms:** save errors are shown from the mutation's error state; wrap `mutateAsync` in `attempt()` (src/lib/attempt.ts) so a failed save never becomes an unhandled rejection.
 
 **Gotchas carried over from EDRAM:** jsPDF can't draw the special spaces `Intl` uses in `en-ZA` amounts (use `plainSpaces`); inputs at 16px or more; `inputmode` for amounts and phones. **New here:** Supabase returns the MFA QR code as an unencoded SVG data URL; `safeSvgDataUrl()` re-encodes it.
@@ -90,6 +92,7 @@ supabase/tests      supabase_stub.sql (fake auth/storage; NEVER run on the real 
 scripts/            db-test.sh, make-icons.mjs
 e2e/phase0.cjs      headless walkthrough of sign-in and MFA against a fake Supabase, saves screenshots/
 e2e/phase1.cjs      patients, medical aid, documents, settings, staff, as doctor and reception (uses e2e/fakeSupabase.cjs)
+e2e/phase2.cjs      visits, clinical summary, notes, addenda, ICD-10, access log, and reception's limits
 ```
 
 ## 7. Setup (developer)
@@ -117,7 +120,7 @@ e2e/phase1.cjs      patients, medical aid, documents, settings, staff, as doctor
 
 - **Phase 0 (done):** repo, CI, full schema and rules with database checks (88 after phase 1), sign-in with MFA, roles, idle sign-out, app shell. ✅ Staff can install the app, sign in with an authenticator code, and see an empty Today screen.
 - **Phase 1 (done):** patient register with search (name, file no., ID or phone, any order), SA ID check (fills date of birth and sex), medical aid memberships (add, edit, mark as ended; add a scheme), documents (photo or PDF; photos compressed; reception limited to administrative kinds; opening is logged), Settings (admin edits, others read-only; VAT switch; prefixes lock once used), Staff (admin adds by login email, changes roles, removes access; nobody edits their own access). Migration `0003_patients_and_staff.sql`: `patients.search_text`, `add_staff()`, `staff_list()`, `prefixes_locked()`, prefix lock trigger. ✅ Reception registers a patient with a photo of their medical aid card, and finds them by name, ID or phone in under 5 seconds.
-- **Phase 2:** visits, clinical summary, notes (draft, sign, addenda, ICD-10 search), clinical documents, and the access log screen. ✅ The doctor writes and signs a note, attaches a lab result, and the access log shows who looked.
+- **Phase 2 (done):** visits (any staff member starts one; "seen by" a clinician; Today lists today's visits), clinical record page (allergy banner, summary edit, notes newest first with addenda nested), note editor (links today's visit automatically, ICD-10 picker, save draft, sign with confirmation, delete own draft, addendum shows the original), clinical documents (same upload, clinical kinds for clinicians), access log screen for admins (all, or one patient's). No database change: it uses the functions from 0001. ICD-10: `src/lib/icd10.ts` has a starter list of common GP codes; any correctly formed code can be typed. **Importing the full SA ICD-10 MIT is still to do** (needed before medical aid billing in phase 3). ✅ The doctor writes and signs a note, attaches a lab result, and the access log shows who looked.
 - **Phase 3:** billing: the invoice editor (tariff, ICD-10 and NAPPI codes), INVOICE or TAX INVOICE PDF, share, payments, claims tracking, and the outstanding/shortfall view.
 - **Phase 4:** expenses, tax-year reports, the export pack and backup (port from EDRAM; the backup includes clinical data only when run by a clinician).
 - **Phase 5:** appointments diary.

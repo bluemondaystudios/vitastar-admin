@@ -95,3 +95,18 @@ export function financialYear(isoDate: string, startMonth = 3): FinancialYear {
   const [y, m] = parts(isoDate);
   return financialYearStarting(m >= startMonth ? y : y - 1, startMonth);
 }
+
+/** A timestamp in the device's local time: "26 Nov 2026, 14:05". */
+export function formatDateTime(timestamp: string): string {
+  const d = new Date(timestamp);
+  const date = formatDate(todayISO(d));
+  const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  return `${date}, ${time}`;
+}
+
+/** Start and end of the local day containing `now`, as ISO timestamps (for "today" queries). */
+export function localDayBounds(now: Date = new Date()): { start: string; end: string } {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  return { start: start.toISOString(), end: end.toISOString() };
+}

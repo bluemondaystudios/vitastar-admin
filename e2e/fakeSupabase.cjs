@@ -30,6 +30,9 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     medical_aid_memberships: [],
     documents: [],
     access_log: [],
+    encounters: [],
+    clinical_notes: [],
+    patient_clinical: [],
     staff: Object.values(people).map((p) => ({ user_id: p.id, display_name: p.display_name, role: p.role, is_admin: p.is_admin, hpcsa_no: null, active: true, email: p.email })),
   };
   const logins = { 'sister@example.com': uuid() }; // a login that exists but isn't staff yet
@@ -44,6 +47,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
       address: null, language: null, next_of_kin_name: null, next_of_kin_phone: null, next_of_kin_relationship: null, admin_notes: null, archived: false, created_at: now(), updated_at: now() }),
     medical_aid_memberships: () => ({ id: uuid(), plan: null, dependant_code: null, is_main_member: true, main_member_name: null, main_member_id_number: null, main_member_phone: null, valid_from: null, valid_to: null, created_at: now(), updated_at: now() }),
     schemes: () => ({ id: uuid(), active: true }),
+    encounters: () => ({ id: uuid(), seen_at: now(), kind: 'in_person', reason: null, clinician_id: null, created_at: now(), updated_at: now() }),
   };
 
   function beforeInsert(table, row) {
@@ -70,6 +74,8 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         switch (op) {
           case 'eq': return String(x) === val;
           case 'is': return val === 'null' ? x == null : String(x) === val;
+          case 'gte': return String(x) >= val;
+          case 'lt': return String(x) < val;
           case 'ilike': {
             const re = new RegExp('^' + val.split('%').map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*') + '$', 'i');
             return re.test(String(x ?? ''));
@@ -96,13 +102,70 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     });
   }
   const pick = (row, select) => {
-    if (!select || select === '*') return { ...row };
-    const out = {};
-    for (const c of select.split(',')) out[c] = row[c];
+    if (!select) return { ...row };
+    const embed = /patients\(([^)]*)\)/.exec(select);
+    const cols = select.replace(/,?patients\([^)]*\)/, '').split(',').filter(Boolean);
+    const out = cols.includes('*') ? { ...row } : {};
+    if (!cols.includes('*')) for (const c of cols) out[c] = row[c];
+    if (embed) {
+      const p = db.patients.find((x) => x.id === row.patient_id);
+      out.patients = p ? Object.fromEntries(embed[1].split(',').map((c) => [c, p[c]])) : null;
+    }
     return out;
   };
 
+  const clinicianOnly = () => { if (me.role !== 'clinician') throw new DbError('Not allowed: clinical information is for clinicians only'); };
+  const authorName = (id) => db.staff.find((s) => s.user_id === id)?.display_name ?? null;
+  let logId = 0;
+  const log = (patient_id, action, detail = null) => db.access_log.push({ id: ++logId, at: now(), actor: me.id, patient_id, action, detail });
+
   const rpc = {
+    patient_clinical_record: ({ p_patient_id }) => {
+      clinicianOnly();
+      log(p_patient_id, 'view_clinical_record');
+      const notes = db.clinical_notes
+        .filter((n) => n.patient_id === p_patient_id && (n.signed_at || n.author === me.id))
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+        .map((n) => ({ ...n, author_name: authorName(n.author) }));
+      return { summary: db.patient_clinical.find((c) => c.patient_id === p_patient_id) ?? null, notes };
+    },
+    save_clinical_summary: ({ p_patient_id, p_allergies, p_chronic_conditions, p_current_medication }) => {
+      clinicianOnly();
+      const blank = (v) => (v && v.trim() ? v.trim() : null);
+      const row = { patient_id: p_patient_id, allergies: blank(p_allergies), chronic_conditions: blank(p_chronic_conditions), current_medication: blank(p_current_medication), updated_at: now() };
+      db.patient_clinical = db.patient_clinical.filter((c) => c.patient_id !== p_patient_id).concat(row);
+      return null;
+    },
+    save_note: ({ p_note_id, p_patient_id, p_encounter_id, p_body, p_icd10_codes, p_amends_note_id }) => {
+      clinicianOnly();
+      if (p_note_id) {
+        const n = db.clinical_notes.find((x) => x.id === p_note_id);
+        if (!n || n.author !== me.id) throw new DbError('Only the author can edit a draft note');
+        if (n.signed_at) throw new DbError('A signed note cannot be changed or deleted. Add an addendum instead.');
+        Object.assign(n, { encounter_id: p_encounter_id, amends_note_id: p_amends_note_id, body: p_body ?? '', icd10_codes: p_icd10_codes ?? [], updated_at: now() });
+        return { ...n };
+      }
+      const n = { id: uuid(), patient_id: p_patient_id, encounter_id: p_encounter_id, amends_note_id: p_amends_note_id ?? null, body: p_body ?? '', icd10_codes: p_icd10_codes ?? [], author: me.id, created_at: now(), updated_at: now(), signed_at: null };
+      db.clinical_notes.push(n);
+      return { ...n };
+    },
+    sign_note: ({ p_note_id }) => {
+      clinicianOnly();
+      const n = db.clinical_notes.find((x) => x.id === p_note_id);
+      if (!n || n.author !== me.id) throw new DbError('Only the author can sign a note');
+      if (n.signed_at) throw new DbError('A signed note cannot be changed or deleted. Add an addendum instead.');
+      if (!n.body.trim()) throw new DbError('An empty note cannot be signed');
+      n.signed_at = now();
+      return { ...n };
+    },
+    delete_draft_note: ({ p_note_id }) => {
+      clinicianOnly();
+      const n = db.clinical_notes.find((x) => x.id === p_note_id);
+      if (!n || n.author !== me.id) throw new DbError('Only the author can delete a draft note');
+      if (n.signed_at) throw new DbError('A signed note cannot be changed or deleted. Add an addendum instead.');
+      db.clinical_notes = db.clinical_notes.filter((x) => x !== n);
+      return null;
+    },
     whoami: () => [{ display_name: me.display_name, role: me.role, is_admin: me.is_admin, mfa_ok: true }],
     prefixes_locked: () => [{ file_prefix_locked: fileCounter > 0, invoice_prefix_locked: false }],
     staff_list: () => db.staff.map((s) => ({ ...s, email: me.is_admin ? s.email : null, is_me: s.user_id === me.id })),
@@ -118,7 +181,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     },
     patient_documents: ({ p_patient_id }) => {
       const docs = db.documents.filter((d) => d.patient_id === p_patient_id && (me.role === 'clinician' || !isClinicalKind(d.kind)));
-      if (me.role === 'clinician') db.access_log.push({ patient_id: p_patient_id, action: 'view_documents', at: now() });
+      if (me.role === 'clinician') log(p_patient_id, 'view_documents');
       return [...docs].sort((a, b) => (a.uploaded_at < b.uploaded_at ? 1 : -1));
     },
     add_document: (a) => {
@@ -131,7 +194,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
     log_document_open: ({ p_document_id }) => {
       const d = db.documents.find((x) => x.id === p_document_id);
       if (!d) throw new DbError('Document not found');
-      db.access_log.push({ patient_id: d.patient_id, action: 'open_document', detail: d.title, at: now() });
+      log(d.patient_id, 'open_document', d.title);
       return null;
     },
   };
@@ -223,6 +286,7 @@ function createFakeSupabase({ today, as = 'doctor' }) {
         return { status: 200, body: '', headers: { 'content-range': `0-${Math.max(0, n - 1)}/${n}` } };
       }
       if (method === 'GET') {
+        if (name === 'access_log' && !me.is_admin) return finish([], select);
         let rows = db[name].filter((r) => filters.every((f) => f(r)));
         rows = applyOrder(rows, u.searchParams.get('order'));
         const limit = u.searchParams.get('limit');

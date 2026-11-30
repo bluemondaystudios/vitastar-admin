@@ -102,3 +102,52 @@ export interface StaffMember {
   email: string | null;
   is_me: boolean;
 }
+
+export type EncounterKind = 'in_person' | 'virtual' | 'telephonic';
+
+export interface Encounter {
+  id: string;
+  patient_id: string;
+  seen_at: string;
+  kind: EncounterKind;
+  reason: string | null;
+  clinician_id: string | null;
+  created_at: string;
+}
+
+export interface ClinicalNote {
+  id: string;
+  patient_id: string;
+  encounter_id: string | null;
+  amends_note_id: string | null;
+  body: string;
+  icd10_codes: string[];
+  author: string;
+  author_name: string | null;
+  created_at: string;
+  updated_at: string;
+  signed_at: string | null;
+}
+
+export interface ClinicalSummary {
+  patient_id: string;
+  allergies: string | null;
+  chronic_conditions: string | null;
+  current_medication: string | null;
+  updated_at: string;
+}
+
+export interface ClinicalRecord {
+  summary: ClinicalSummary | null;
+  notes: ClinicalNote[];
+}
+
+export interface AccessLogEntry {
+  id: number;
+  at: string;
+  actor: string;
+  patient_id: string;
+  action: 'view_clinical_record' | 'view_documents' | 'open_document';
+  detail: string | null;
+  patients: { first_name: string; last_name: string; file_no: string | null } | null;
+}

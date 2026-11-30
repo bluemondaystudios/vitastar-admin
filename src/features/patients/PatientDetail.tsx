@@ -1,4 +1,4 @@
-import { useNavigate, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { usePatient, useSavePatient } from '../../lib/api';
 import { friendlyError } from '../../lib/supabase';
 import { ageSex, patientName } from '../../lib/patientDisplay';
@@ -10,6 +10,7 @@ import { PageHeader } from '../../ui/PageHeader';
 import { Icon } from '../../ui/Icon';
 import { MedicalAidSection } from './MedicalAidSection';
 import { DocumentsSection } from './DocumentsSection';
+import { VisitsSection } from '../clinical/VisitsSection';
 
 function Row({ label, value }: { label: string; value: string | null | undefined }) {
   if (!value) return null;
@@ -51,17 +52,17 @@ export function PatientDetail() {
       <MedicalAidSection patientId={p.id} />
 
       {canSeeClinical(staff) ? (
-        <section className="section">
-          <h2>Clinical record</h2>
-          <div className="card list-row static">
-            <span className="list-icon"><Icon name="shield" /></span>
-            <span className="list-main wrap">
-              <strong>Visits, notes and the clinical summary</strong>
-              <span className="muted small">Arriving in the next update.</span>
-            </span>
-          </div>
-        </section>
+        <Link to={`/patients/${p.id}/clinical`} className="card list-row">
+          <span className="list-icon"><Icon name="shield" /></span>
+          <span className="list-main wrap">
+            <strong>Open clinical record</strong>
+            <span className="muted small">Allergies, summary, notes and addenda. Opening it is logged.</span>
+          </span>
+          <Icon name="chevron" className="muted" />
+        </Link>
       ) : null}
+
+      <VisitsSection patientId={p.id} />
 
       <DocumentsSection patientId={p.id} />
 
@@ -82,6 +83,9 @@ export function PatientDetail() {
         </dl>
       </section>
 
+      {staff?.is_admin ? (
+        <Link className="btn btn-link" to={`/access-log?patient=${p.id}`}>Who opened this patient's clinical information?</Link>
+      ) : null}
       {save.isError ? <p className="alert alert-error">{friendlyError(save.error)}</p> : null}
       <button
         type="button"

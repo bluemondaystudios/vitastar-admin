@@ -360,3 +360,26 @@ details > summary { cursor: pointer; min-height: 32px; }
 .list-main.wrap > * { white-space: normal; overflow: visible; }
 /* Side-by-side fields: labels can wrap on phones (align inputs at the bottom); on wider screens hints sit under a field, so align at the top */
 @media (min-width: 600px) { .row-2 { align-items: start; } }
+
+/* ---------- Clinical ---------- */
+.row-with-action { display: flex; align-items: center; gap: 8px; padding-right: 14px; }
+.row-with-action > .list-row { flex: 1; min-width: 0; }
+.icd { display: grid; gap: 8px; }
+.code-chips { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.code-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 4px 4px 4px 10px; border-radius: 999px; background: var(--tint); border: 1px solid var(--tint-line); }
+.code-chip .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 22ch; color: var(--grey); }
+.code-chip-x { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: none; cursor: pointer; }
+.code-suggestions { list-style: none; margin: 0; padding: 0; overflow: hidden; }
+.code-suggestions > li + li { border-top: 1px solid var(--line); }
+.code { font-variant-numeric: tabular-nums; min-width: 58px; }
+.allergy { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: var(--radius); background: #fdecec; color: #8a1f1f; border: 1px solid #f5c2c2; font-weight: 600; }
+.note { display: grid; gap: 8px; padding: 14px 16px; }
+.note + .note { border-top: 1px solid var(--line); }
+.note-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.note-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.note-draft { background: #fffaf0; }
+.addendum { margin-left: 12px; padding-left: 12px; border-left: 3px solid var(--gold); }
+.note-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.pill-gold { background: var(--gold); color: var(--navy-deep); }
+.original-note { padding: 12px 14px; border-radius: 10px; background: var(--paper); border: 1px solid var(--line); }
+.note-input { min-height: 40dvh; line-height: 1.5; }
